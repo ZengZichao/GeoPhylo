@@ -1,6 +1,6 @@
 # GeoPhylo 中文使用文档
 
-**版本**：对应 GeoPhylo 0.2.1（含实验性符号）
+**版本**：对应 GeoPhylo 0.2.2（含实验性符号）
 **适用环境**：Python 3.11～3.14 · Matplotlib ≥ 3.10 且 < 4 · NumPy ≥ 1.25
 **配套英文文档**：[user-guide.en.md](user-guide.en.md)
 
@@ -542,9 +542,10 @@ from geophylo import remove_all
 remove_all(ax)   # 清除该宿主上的全部轨道，返回数量
 ```
 
-同一 `key` 重复调用时：若 `spec` 或 `position` 不同则抛 `CoordinateError`；
-否则等价于 `update()`。注册表是一个以宿主 Axes 为键的弱引用映射，Axes 回收后自动
-清理。本库不保证线程安全（与 Matplotlib 的单线程假设一致）。
+同一 `key` 重复调用时：若 `spec`、`position` 或 `Timescale`（数据源）不同则抛
+`CoordinateError`；否则等价于 `update()`。注册表状态保存在宿主 Axes 对象自身，
+关闭图窗并丢弃 Axes 引用后随 Axes 一起回收，不存在进程级全局强引用链。本库不保证
+线程安全（与 Matplotlib 的单线程假设一致）。
 
 ---
 
@@ -651,9 +652,11 @@ result = add_geo_ring(
    映射到换算后的环带 `(r_inner, r_outer)`，`max_age → r_inner`、
    `min_age → r_outer`。因此每个环段都落在环带之内，且高度恒为正（较年轻的边界给出
    较大的半径）。`min_age` 和 `max_age` 只决定**哪些区间画出来**，绝不重标环上的半径
-   刻度，所以同一半径在环上与在树上对应同一个年龄。要让环与树在径向上逐点重合，就把
-   环带设成树的半径范围（`band=(0.0, 1.0)`，或 `band_unit="data"` 时
-   `band=radius_range`）；
+   刻度。但 `band` 本身会**重标度年龄域**：它把 `spec.age_range` 仿射映射到 band 指定的
+   半径值域。因此只有环带等于树的完整半径范围（`band=(0.0, 1.0)`，或 `band_unit="data"`
+   时 `band=radius_range`）时，「同一半径 = 同一年龄」才成立，环段才与树逐点对齐；给窄
+   环带（如 `band=(0.9, 1.0)`）得到的是**独立的、重新标度的环形图例**，同一半径在环上
+   与树上代表不同年龄，不能当作树的年代覆盖层使用；
 5. **不修改径向视野**：从不调用 `set_rlim()`、`set_rorigin()`；换算后的环带落在
    当前 `rlim` 之外时抛 `InvalidRadiusError`（消息同时报告当前 rlim 和请求环带）。
 
@@ -697,8 +700,10 @@ for clade in tree.find_clades():
         ax.plot([theta[id(clade)], theta[id(child)]],
                 [radius[id(clade)], radius[id(child)]], color="black", lw=0.8)
 
-# 2) 画环：同一 RadialSpec 实例 → 环上某半径处的年龄与树上同半径处逐点一致。
+# 2) 画环：窄环带是独立的环形图例（重标度），不与树上同一半径同龄。
 result = add_geo_ring(ax, spec=radial, rank="Period", band=(0.92, 1.0))
+# 若要让环成为与树逐点对齐的年代覆盖层，必须用树的完整半径域：
+# add_geo_ring(ax, spec=radial, rank="Period", band=(0.0, 1.0))
 fig.savefig("circular_tree.png", dpi=300)
 ```
 

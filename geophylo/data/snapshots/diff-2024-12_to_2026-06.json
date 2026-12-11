@@ -1,8 +1,8 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "generator": {
     "name": "geophylo-snapshot-diff",
-    "version": "0.1.0"
+    "version": "0.2.0"
   },
   "from": {
     "chart_version": "2024/12",
@@ -26,7 +26,8 @@
     "records_removed": 0,
     "records_changed": 9,
     "fields_changed": 14,
-    "boundary_age_changes": 3
+    "boundary_age_changes": 3,
+    "boundary_metadata_changes": 0
   },
   "boundary_age_changes": [
     {
@@ -85,6 +86,7 @@
       ]
     }
   ],
+  "boundary_metadata_changes": [],
   "changes": [
     {
       "id": "ics:age:anisian",

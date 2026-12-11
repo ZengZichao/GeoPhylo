@@ -5,6 +5,34 @@
 本文件记录本项目的全部重要变更。数据变更与代码变更分开列出（科学数据变化触发
 的发布至少是次版本号提升；即使只是订正级补丁，转录修正也会列出）。
 
+## [0.2.2] - 2026-12-11
+
+契约、生命周期与证据链修正版。公共 API 不变，随包数据文件不变。
+
+### 修复
+- 适配器把宿主坐标的比例、原点与方向写入 `CoordinateSpec`（`data_per_ma`、
+  `data_origin`）：非 1 的 `age_conversion` 不再让条带与已绘制的树处于不同
+  坐标系；非线性 callable 换算被显式拒绝。
+- 标签与刻度只在「声明窗口 ∩ 宿主可见年龄域」内生成；视野外的区间不再把
+  标签夹到可见边缘。
+- 同一 key 再次调用 `add_geo_axis()` / `add_geo_ring()` 时，`Timescale`、
+  rank 或 `band_unit` 不同会显式报错，不再静默沿用旧状态。
+- `update()` 规范化 `min_age=None` / `max_age=None`，提交前校验颜色，重建
+  失败时回滚；创建失败会移除 inset Axes 并断开绘制回调。
+- 更新 `thickness_ratio` 会重建 inset 的 bounds；每轮布局按当前 Axes 尺寸
+  重算标签像素预算；任意旋转角按投影包围盒判定厚度约束。
+- key 注册表改由宿主 Axes 持有，消除全局强引用链。
+- 快照加载核对文件内 `chart_version` 与 `snapshot_revision`；缺失出处文档
+  报错；present 边界必须在两轴上同时为 present 且年龄为 0；0 Ma 查询要求
+  实际覆盖。
+- `versions.json` 逐版本记录 pinned 输入并支持多份独立来源；`make_diff.py`
+  接受仅元数据的边界更新，列入新的 `boundary_metadata_changes` 段
+  （diff schema 2）。
+- 基准刷新脚本先跑结构检查、生成命令非零即中止，单测试选择改用 `-k`；
+  wheel/sdist 许可检查按精确成员路径匹配，并检查全部工件与版本。
+- 发布流程在同一提交上运行完整阻塞门禁并核对 tag 与包版本；CI 覆盖率摘要
+  从环境变量读取 `GITHUB_STEP_SUMMARY`。
+
 ## [0.2.1] - 2026-10-27
 
 诊断信息与文档修正版。公共 API、默认渲染行为、随包数据与三处数字产物均与 0.2.0

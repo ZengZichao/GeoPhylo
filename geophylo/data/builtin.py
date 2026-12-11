@@ -192,6 +192,29 @@ def load_snapshot(version: str | None = None) -> dict[str, Any]:
             )
         )
     snapshot = _read_snapshot_file(meta["file"])
+    # 身份校验（A-011）：请求的版本、索引条目与文件内标签必须一致。只校验
+    # 载荷哈希时，误改文件里的 chart_version 仍能通过，门面会按错误标签报告出处。
+    file_version = str(snapshot.get("chart_version"))
+    if file_version != version:
+        raise DataValidationError(
+            msg(
+                f"snapshot {meta['file']!r} declares chart_version={file_version!r} but the "
+                f"version index requests {version!r}; the installed artefact is inconsistent",
+                f"快照 {meta['file']!r} 内的 chart_version={file_version!r} 与版本索引请求的 "
+                f"{version!r} 不一致；安装产物已损坏",
+            )
+        )
+    index_revision = meta.get("snapshot_revision")
+    file_revision = snapshot.get("snapshot_revision")
+    if index_revision is not None and str(index_revision) != str(file_revision):
+        raise DataValidationError(
+            msg(
+                f"snapshot {version!r} declares snapshot_revision={file_revision!r} but "
+                f"versions.json records {index_revision!r}",
+                f"快照 {version!r} 内的 snapshot_revision={file_revision!r} 与 versions.json "
+                f"记录的 {index_revision!r} 不一致",
+            )
+        )
     expected = meta["payload_sha256"]
     actual = hashlib.sha256(canonical_payload_bytes(snapshot["intervals"])).hexdigest()
     if actual != expected:
@@ -232,6 +255,18 @@ def snapshot_provenance(version: str | None = None) -> dict[str, Any]:
                 f"unreleased snapshot version {version!r}; available versions are "
                 f"{sorted(index['versions'])!r}",
                 f"未发布的快照版本 {version!r}；可用版本为 {sorted(index['versions'])!r}",
+            )
+        )
+    # 出处必须绑定实际选择的索引条目（A-011）：条目的 chart_version 与请求
+    # 版本不一致时，返回的 file/hash 与现实不符。
+    entry_version = str(meta.get("chart_version", version))
+    if entry_version != version:
+        raise DataValidationError(
+            msg(
+                f"versions.json entry {version!r} declares chart_version={entry_version!r}; "
+                f"the index is internally inconsistent",
+                f"versions.json 中 {version!r} 条目的 chart_version={entry_version!r}；"
+                "版本索引自相矛盾",
             )
         )
     doc = resources.files(SNAPSHOT_PACKAGE) / PROVENANCE_FILENAME
@@ -322,6 +357,30 @@ def _boundary_from_payload(raw: Any, where: str) -> Boundary:
                 f"{where}.definition 非法：{raw['definition']!r}",
             )
         )
+    # 交叉约束（A-012）：present 是唯一把年龄钉在 0 Ma 的状态，qualifier 与
+    # definition 两个轴的 present 必须同时出现，且年龄必须为 0。否则一个只覆盖
+    # 10–5 Ma 的离线记录可以被标成 present，让 0 Ma 查询落入过去区间。
+    qualifier = raw["qualifier"]
+    definition = raw["definition"]
+    if qualifier == "present" or definition == "present":
+        if qualifier != "present" or definition != "present":
+            raise DataValidationError(
+                msg(
+                    f"{where}: qualifier={qualifier!r} and definition={definition!r} are "
+                    f"inconsistent; a present boundary must be present on both axes",
+                    f"{where} 的 qualifier={qualifier!r} 与 definition={definition!r} 不一致；"
+                    "present 边界必须在两个轴上同时为 present",
+                )
+            )
+        if age > _TOL:
+            raise DataValidationError(
+                msg(
+                    f"{where}: a present boundary must have age_ma=0, got {age!r}; "
+                    f"the record would not actually cover the present day",
+                    f"{where} 的 present 边界必须满足 age_ma=0，得到 {age!r}；"
+                    "该记录实际上并不覆盖现今",
+                )
+            )
     return Boundary(
         age_ma=age,
         qualifier=raw["qualifier"],
@@ -644,16 +703,18 @@ class SnapshotBackend:
                     )
                 )
             declared = hash_field.get("payload_sha256")
-        if declared is not None:
-            actual = hashlib.sha256(canonical_payload_bytes(snapshot["intervals"])).hexdigest()
-            if actual != declared:
-                raise DataValidationError(
-                    msg(
-                        f"snapshot hash.payload_sha256 check failed: declared {declared}, computed "
-                        f"{actual}",
-                        f"快照 hash.payload_sha256 校验失败：声明 {declared}，实际 {actual}",
-                    )
+        payload_digest = hashlib.sha256(canonical_payload_bytes(snapshot["intervals"])).hexdigest()
+        if declared is not None and payload_digest != declared:
+            raise DataValidationError(
+                msg(
+                    f"snapshot hash.payload_sha256 check failed: declared {declared}, computed "
+                    f"{payload_digest}",
+                    f"快照 hash.payload_sha256 校验失败：声明 {declared}，实际 {payload_digest}",
                 )
+            )
+        #: 规范化 payload 的 SHA-256；即使快照未自述哈希也会计算，
+        #: 供 ``Timescale`` 的相等比较使用（离线实例同样可比）。
+        self.payload_sha256 = payload_digest
         self._intervals = validate_snapshot_payload(snapshot)
         self._by_id = {i.id: i for i in self._intervals}
         # 规范序中的首个记录胜出：source_iri 可重复（Pridoli 双行位），

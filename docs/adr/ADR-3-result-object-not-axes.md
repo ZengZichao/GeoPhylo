@@ -39,10 +39,11 @@ the track's axes, artists and lifecycle.
   before `savefig()`; it runs the precise label layout once and freezes it. The
   shipped examples follow
   `add_geo_axis() → tight_layout() → finalize() → savefig()`.
-- Each result registers itself in a per-host weak-reference table keyed by the
+- Each result registers itself in a table owned by the host Axes, keyed by the
   optional `key` argument (`register_track`, `lookup_track`, `release_track`,
   `remove_all`), so tracks are findable and idempotently replaceable without
-  returning the host.
+  returning the host; the state is collected with the Axes, with no
+  process-wide strong-reference chain.
 
 ## Rejected alternatives
 

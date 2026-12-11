@@ -41,6 +41,26 @@ class TestSpecFromBiophylo:
         )
         assert spec.age_range == pytest.approx((0.0, 126.0))
 
+    def test_non_unit_conversion_maps_host_coordinates(self, drawn_ax, tree):
+        """A-003：换算比例必须进入宿主坐标映射，节点与同龄边界最终坐标重合。"""
+        _fig, ax = drawn_ax
+        spec = spec_from_biophylo(tree, ax, time_axis="x", age_conversion=2.0, root_age=126.0)
+        assert spec.data_per_ma == pytest.approx(0.5)
+        # Bio.Phylo 的宿主坐标是原始 branch length 累积值。
+        for tip in tree.get_terminals():
+            raw = float(tree.distance(tree.root, tip))
+            age = 126.0 - raw * 2.0
+            assert spec.age_to_data(age) == pytest.approx(raw, abs=1e-9), tip.name
+        assert spec.age_to_data(126.0) == pytest.approx(0.0, abs=1e-9)
+
+    def test_callable_conversion_must_be_expressible(self, drawn_ax, tree):
+        """A-003：非线性 callable 无法被坐标契约表达，必须显式拒绝。"""
+        _fig, ax = drawn_ax
+        with pytest.raises(CoordinateError, match="linear"):
+            spec_from_biophylo(
+                tree, ax, time_axis="x", age_conversion=lambda bl: bl * 2.0 + 1.0, root_age=126.0
+            )
+
     def test_xlim_padding_ignored(self, drawn_ax, tree):
         # 范围推导用树的实际数据域，而不是 view limits（Bio.Phylo 会加 padding）。
         _fig, ax = drawn_ax

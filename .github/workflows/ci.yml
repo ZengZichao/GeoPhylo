@@ -296,15 +296,21 @@ jobs:
         if: always()
         run: |
           python - <<'PY'
+          import os
           import xml.etree.ElementTree as ET
           from pathlib import Path
+
           report = Path("coverage.xml")
           if not report.is_file():
               print("no coverage.xml produced; skipping summary")
               raise SystemExit(0)
           root = ET.parse(report).getroot()
           rate = float(root.get("line-rate", 0)) * 100
-          with open("$GITHUB_STEP_SUMMARY", "a", encoding="utf-8") as handle:
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if not summary:
+              print("GITHUB_STEP_SUMMARY is not set; skipping summary")
+              raise SystemExit(0)
+          with open(summary, "a", encoding="utf-8") as handle:
               handle.write(f"### Line coverage: {rate:.2f}%\n\n")
           print(f"line coverage {rate:.2f}%")
           PY

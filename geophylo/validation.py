@@ -270,6 +270,80 @@ def resolve_age_conversion(
     return convert
 
 
+def _probe_conversion(convert: Callable[[float], float], value: float) -> float:
+    probe = convert(value)
+    try:
+        return float(probe)
+    except (TypeError, ValueError) as exc:
+        raise CoordinateError(
+            msg(
+                f"age_conversion({value}) = {probe!r} is not a number",
+                f"age_conversion({value}) = {probe!r} 不是数值",
+            )
+        ) from exc
+
+
+def resolve_age_conversion_scale(
+    age_conversion: Any,
+) -> tuple[Callable[[float], float], float]:
+    """把 ``age_conversion`` 解析为换算函数与宿主坐标比例（适配器的线性契约）。
+
+    返回 ``(convert, data_per_ma)``：``convert`` 供适配器计算 Ma 距离，
+    ``data_per_ma = 1 / factor``（宿主数据单位 / Ma）写入 :class:`CoordinateSpec`，
+    使最终条带的宿主坐标与树的绘制坐标对齐（A-003）。
+
+    坐标契约只能表达**线性**的宿主映射。数值换算天然满足；可调用换算必须是
+    过原点、正斜率的线性函数——在 0、0.5、2、3.5 四个点实测验证，非线性函数
+    （如对数换算）抛 ``CoordinateError`` 并提示改传数值换算率。
+    """
+    convert = resolve_age_conversion(age_conversion)
+    if is_real_number(age_conversion):
+        factor = float(age_conversion)
+    else:
+        base = _probe_conversion(convert, 1.0)
+        if not math.isfinite(base) or base <= 0:
+            raise CoordinateError(
+                msg(
+                    f"age_conversion(1.0) = {base!r} must be a positive finite value",
+                    f"age_conversion(1.0) = {base!r} 必须为正有限值",
+                )
+            )
+        tolerance = 1e-9 * max(1.0, abs(base))
+        deviations = {
+            point: _probe_conversion(convert, point) - point * base
+            for point in (0.0, 0.5, 2.0, 3.5)
+        }
+        nonlinear = {
+            point: deviation
+            for point, deviation in deviations.items()
+            if not math.isfinite(deviation) or abs(deviation) > tolerance
+        }
+        if nonlinear:
+            raise CoordinateError(
+                msg(
+                    "age_conversion is a callable that is not a linear branch-length -> Ma map; "
+                    "the coordinate contract can only express the host mapping "
+                    "data = data_origin + (root_age - age) * data_per_ma, so a non-linear "
+                    "conversion would leave the strip misaligned with the drawn tree. Pass the "
+                    "numeric factor (Ma per branch-length unit) instead, or convert branch "
+                    "lengths to Ma before drawing",
+                    "age_conversion 不是线性的「branch length → Ma」换算函数；坐标契约只能表达"
+                    "宿主映射 data = data_origin + (root_age - age) * data_per_ma，"
+                    "非线性换算会让条带与已绘制的树坐标错位。请改传数值换算率"
+                    "（每个 branch length 单位的 Ma 数），或先把 branch length 换算成 Ma 再绘图",
+                )
+            )
+        factor = base
+    if not math.isfinite(factor) or factor <= 0:
+        raise CoordinateError(
+            msg(
+                f"age_conversion must yield a positive Ma-per-unit factor, got {factor!r}",
+                f"age_conversion 必须给出正的 Ma/单位 换算率，得到 {factor!r}",
+            )
+        )
+    return convert, 1.0 / factor
+
+
 def require_linear_numeric_axes(ax: Any, *, name: str = "ax") -> None:
     """要求宿主 Axes 的 x/y 都是数值线性轴，拒绝 log、日期与分类轴。"""
     x_scale = ax.get_xscale()

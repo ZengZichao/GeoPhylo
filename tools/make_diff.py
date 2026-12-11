@@ -38,8 +38,9 @@ from pathlib import Path
 
 GENERATOR_NAME = "geophylo-snapshot-diff"
 # diff 提取口径的版本：只有当*哪些字段被比较、如何归并*发生变化时才抬升。
-GENERATOR_VERSION = "0.1.0"
-SCHEMA_VERSION = 1
+# 0.2.0：新增 boundary_metadata_changes（不伴随年龄迁移的边界元数据更新）。
+GENERATOR_VERSION = "0.2.0"
+SCHEMA_VERSION = 2
 
 # 记录里是对象、需要展开成点号路径的字段（其余字段按整体比较）。
 BOUNDARY_FIELDS = ("older_boundary", "younger_boundary")
@@ -88,7 +89,7 @@ def _flatten(record: Mapping) -> dict[str, object]:
 def _boundary_groups(
     flat_changes: list[tuple[str, str, object, object]],
     to_records: Mapping[str, Mapping],
-) -> list[dict]:
+) -> tuple[list[dict], list[dict]]:
     """把共享边界的逐记录变化收敛成「一处边界变化 + 受影响记录清单」。
 
     ``flat_changes`` 是 ``(记录 id, 字段路径, 旧值, 新值)`` 的序列。同一处边界
@@ -97,12 +98,19 @@ def _boundary_groups(
     ``younger_boundary``，因此组内不记录单一边界字段，只记录出现过的字段路径。
     误差变化按 (边界字段, 记录 id) 挂到它所属的年龄组上（上游 changeNote 只记
     年龄，2024/12 的误差恢复由生成器的回退补丁产生，见 docs/data-policy.md）。
+
+    返回 ``(年龄变化组, 仅元数据变化组)``。仅元数据变化组收集**不伴随年龄
+    迁移**的边界字段修订（例如所有共享边界一致地把 ±0.2 改成 ±0.3）：这类
+    更新是合法修订，不应因为没有年龄变化而被判为错误（A-014）。同一物理边界
+    的同一子字段在不同记录上必须给出一致的新旧值，否则抛 ``DiffError``。
     """
     groups: dict[tuple[float, float], dict] = {}
     owner: dict[tuple[str, str], dict] = {}
+    age_changed: set[tuple[str, str]] = set()
     for interval_id, path, old, new in flat_changes:
         if not path.endswith(".age_ma"):
             continue
+        age_changed.add((path.split(".", 1)[0], interval_id))
         boundary_field = path.split(".", 1)[0]
         boundary = to_records[interval_id][boundary_field]
         if old is None or new is None:
@@ -131,7 +139,9 @@ def _boundary_groups(
             continue
         group = owner.get((path.split(".", 1)[0], interval_id))
         if group is None:
-            raise DiffError(f"{interval_id} 的 {path} 变化找不到对应的边界年龄变化组")
+            # 不伴随年龄迁移的误差修订：合法更新，归入 boundary_metadata_changes
+            # （A-014），不再判为错误。
+            continue
         current = (group["uncertainty_ma_from"], group["uncertainty_ma_to"])
         if current == (None, None):
             group["uncertainty_ma_from"] = old
@@ -167,7 +177,55 @@ def _boundary_groups(
                 "affected_fields": sorted(set(group["affected_fields"])),
             }
         )
-    return result
+
+    metadata: dict[float, dict] = {}
+    for interval_id, path, old, new in flat_changes:
+        boundary_field, _, subkey = path.partition(".")
+        if boundary_field not in BOUNDARY_FIELDS or not subkey:
+            continue
+        if path.endswith(".age_ma") or (boundary_field, interval_id) in age_changed:
+            continue  # 年龄变化本身；其元数据跟随年龄组（上面已处理 uncertainty）
+        boundary = to_records[interval_id][boundary_field]
+        age = float(boundary["age_ma"])
+        group = metadata.setdefault(
+            age,
+            {
+                "age_ma": age,
+                "transitions": {},
+                "affected_record_ids": [],
+                "affected_fields": [],
+            },
+        )
+        previous = group["transitions"].get(subkey)
+        if previous is not None and previous != (old, new):
+            raise DiffError(
+                f"边界 {age} Ma 的 {subkey} 在不同记录上有不一致的元数据变化："
+                f"{previous[0]} -> {previous[1]} 与 {old} -> {new}（{interval_id}）"
+            )
+        group["transitions"][subkey] = (old, new)
+        group["affected_record_ids"].append(interval_id)
+        group["affected_fields"].append(path)
+    metadata_groups: list[dict] = []
+    for age in sorted(metadata):
+        group = metadata[age]
+        ids = sorted(set(group["affected_record_ids"]))
+        metadata_groups.append(
+            {
+                "age_ma": age,
+                "fields": [
+                    {
+                        "path": subkey,
+                        "from": group["transitions"][subkey][0],
+                        "to": group["transitions"][subkey][1],
+                    }
+                    for subkey in sorted(group["transitions"])
+                ],
+                "affected_record_ids": ids,
+                "affected_record_count": len(ids),
+                "affected_fields": sorted(set(group["affected_fields"])),
+            }
+        )
+    return result, metadata_groups
 
 
 def build_diff(from_snapshot: Mapping, to_snapshot: Mapping) -> dict:
@@ -211,7 +269,7 @@ def build_diff(from_snapshot: Mapping, to_snapshot: Mapping) -> dict:
             (interval_id, field["path"], field["from"], field["to"]) for field in fields
         )
 
-    groups = _boundary_groups(flat_changes, to_records)
+    groups, metadata_groups = _boundary_groups(flat_changes, to_records)
 
     def header(snapshot: Mapping) -> dict:
         return {
@@ -235,8 +293,10 @@ def build_diff(from_snapshot: Mapping, to_snapshot: Mapping) -> dict:
             "records_changed": len(changes),
             "fields_changed": sum(len(c["fields"]) for c in changes),
             "boundary_age_changes": len(groups),
+            "boundary_metadata_changes": len(metadata_groups),
         },
         "boundary_age_changes": groups,
+        "boundary_metadata_changes": metadata_groups,
         "changes": changes,
         "added": sorted(set(to_records) - set(from_records)),
         "removed": sorted(set(from_records) - set(to_records)),

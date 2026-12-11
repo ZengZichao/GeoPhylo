@@ -1190,9 +1190,19 @@ def _verify_derived_entry(snapshots_dir: Path, version: str, entry: Mapping) -> 
         raise SystemExit(f"{version}: 生成日志的 to_version={log.get('to_version')!r} 与条目不符")
 
 
-def _verify_pinned_input(snapshots_dir: Path, entries: Mapping[str, Mapping]) -> dict:
-    """两份快照必须声明同一个 pinned 输入，且该输入在磁盘上的哈希必须相符。"""
-    seen: dict[str, dict] = {}
+def _verify_pinned_inputs(
+    snapshots_dir: Path, entries: Mapping[str, Mapping], root: Path | None = None
+) -> tuple[dict[str, dict], dict[str, dict]]:
+    """逐版本核验各自声明的 pinned 输入，允许不同版本来自不同 TTL（A-013）。
+
+    旧实现要求全部版本共用同一个输入，未来新 chart 来自另一份 TTL 时索引
+    重建会直接退出。现在把输入验证关联到**每个版本**：每个版本声明自己的
+    ``pinned_input``，同一文件被多个版本引用时按文件只核验一次，不同文件
+    各自核验磁盘哈希。返回 ``(按文件的核验结果, 按版本的声明)``。
+    """
+    base_root = REPO_ROOT if root is None else root
+    verified_by_file: dict[str, dict] = {}
+    per_version: dict[str, dict] = {}
     for version, entry in entries.items():
         path = snapshots_dir / str(entry["file"])
         snapshot = json.loads(path.read_text(encoding="utf-8"))
@@ -1200,30 +1210,35 @@ def _verify_pinned_input(snapshots_dir: Path, entries: Mapping[str, Mapping]) ->
         if not pinned:
             raise SystemExit(f"{version}: 快照缺少 derivation.pinned_input（无法核验输入哈希）")
         key = str(pinned["file"])
-        if key in seen and seen[key] != pinned:
-            raise SystemExit(f"同一输入 {key} 被两份快照声明为不同的哈希/元数据")
-        seen[key] = dict(pinned)
-    if len(seen) != 1:
-        raise SystemExit(f"快照来自多个不同的输入：{sorted(seen)}；versions.json 只支持单一输入")
-    ((key, pinned),) = seen.items()
-    input_path = REPO_ROOT / key
-    if not input_path.is_file():
-        raise SystemExit(f"pinned 输入 {key} 不在仓库内（出处链断裂）")
-    actual = hashlib.sha256(input_path.read_bytes()).hexdigest()
-    if actual != pinned["sha256"]:
-        raise SystemExit(
-            f"pinned 输入 {key} 的 SHA-256 不符（声明 {pinned['sha256']}，实际 {actual}）"
-        )
-    return {"file": key, "sha256": actual, "bytes": input_path.stat().st_size}
+        recorded = verified_by_file.get(key)
+        if recorded is None:
+            input_path = base_root / key
+            if not input_path.is_file():
+                raise SystemExit(f"{version}: pinned 输入 {key} 不在仓库内（出处链断裂）")
+            actual = hashlib.sha256(input_path.read_bytes()).hexdigest()
+            if actual != pinned["sha256"]:
+                raise SystemExit(
+                    f"{version}: pinned 输入 {key} 的 SHA-256 不符（声明 {pinned['sha256']}，"
+                    f"实际 {actual}）"
+                )
+            recorded = {"file": key, "sha256": actual, "bytes": input_path.stat().st_size}
+            verified_by_file[key] = recorded
+        elif recorded["sha256"] != str(pinned["sha256"]):
+            raise SystemExit(f"同一输入 {key} 被不同版本声明为不同的哈希/元数据")
+        per_version[version] = dict(pinned)
+    return verified_by_file, per_version
 
 
-def rebuild_index(snapshots_dir: Path, baseline: str) -> None:
+def rebuild_index(snapshots_dir: Path, baseline: str, *, root: Path | None = None) -> None:
     """按目录内全部快照重建 ``versions.json``（唯一版本索引）。
 
     重建不只是搬运：它复算并断言两把哈希（``payload_sha256`` 覆盖科学数值、
-    ``provenance_sha256`` 覆盖版本标签与来源块），核对 pinned 输入在磁盘上的
-    SHA-256，并把 ``derived_from`` 的回退计数与生成日志的实际条数对齐；任何
-    不符都直接失败（“披露与数据脱钩”这类问题由此堵死）。
+    ``provenance_sha256`` 覆盖版本标签与来源块），**逐版本**核对 pinned 输入
+    在磁盘上的 SHA-256，并把 ``derived_from`` 的回退计数与生成日志的实际条数
+    对齐；任何不符都直接失败（“披露与数据脱钩”这类问题由此堵死）。
+
+    来源索引：每个版本条目都记录自己的 ``pinned_input``；同时出现多份不同
+    来源时，顶层给出 ``pinned_inputs`` 列表而非单一 ``pinned_input``。
     """
     index: dict = {
         "schema_version": 2,
@@ -1246,7 +1261,16 @@ def rebuild_index(snapshots_dir: Path, baseline: str) -> None:
         index["versions"][version] = _index_entry(snapshot, path.name, digest)
     for version, entry in index["versions"].items():
         _verify_derived_entry(snapshots_dir, version, entry)
-    index["pinned_input"] = _verify_pinned_input(snapshots_dir, index["versions"])
+    pinned_by_file, pinned_by_version = _verify_pinned_inputs(
+        snapshots_dir, index["versions"], root=root
+    )
+    for version, pinned in pinned_by_version.items():
+        index["versions"][version]["pinned_input"] = pinned
+    if len(pinned_by_file) == 1:
+        ((_key, single),) = pinned_by_file.items()
+        index["pinned_input"] = single
+    else:
+        index["pinned_inputs"] = [pinned_by_file[key] for key in sorted(pinned_by_file)]
     index["versions"] = dict(sorted(index["versions"].items()))
     (snapshots_dir / "versions.json").write_text(
         json.dumps(index, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"

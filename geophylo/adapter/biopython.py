@@ -24,6 +24,7 @@ from ..validation import (
     require_linear_numeric_axes,
     require_time_axis,
     resolve_age_conversion,
+    resolve_age_conversion_scale,
 )
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -261,6 +262,11 @@ def spec_from_biophylo(
     - 恒定产出 ``mode="root_distance"``（6.1 的坐标对齐论证）；
     - ``age_range`` 由 branch length 的实际数据域推导，**不是** view limits
       （Bio.Phylo 会把 xlim 设为约 ``[-0.05 * xmax, 1.25 * xmax]``）；
+    - ``age_conversion`` 的比例进入返回的契约（``data_per_ma``）：宿主坐标是
+      branch length 的原始单位，非 1 的换算率必须同时改变宿主坐标映射，否则
+      条带会画在与树不同的坐标系里（A-003）；
+    - 只接受能被线性宿主映射表达的换算：数值，或过原点的线性 callable；
+      非线性 callable 被显式拒绝，而不是静默错位；
     - ``ax`` 只用于校验数值线性轴与几何对齐，不作为时间语义的证据；
     - ``max_distance == 0``（单叶树或全零 branch length）被显式拒绝并给出成因，
       而不是下渗为「age_range 要求 min < max」。
@@ -289,7 +295,7 @@ def spec_from_biophylo(
                 f"root_age 必须是非负有限数值，得到 {root_age!r}",
             )
         )
-    convert = _resolve_age_conversion(age_conversion)
+    convert, data_per_ma = resolve_age_conversion_scale(age_conversion)
     require_linear_numeric_axes(ax)
 
     parents, lengths = _checked_root_and_lengths(tree, allow_unit_depth=allow_unit_depth)
@@ -323,7 +329,10 @@ def spec_from_biophylo(
             )
         )
     return CoordinateSpec.root_distance(
-        time_axis=time_axis, age_range=(min_age, root), root_age=root
+        time_axis=time_axis,
+        age_range=(min_age, root),
+        root_age=root,
+        data_per_ma=data_per_ma,
     )
 
 

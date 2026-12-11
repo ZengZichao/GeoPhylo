@@ -9,9 +9,11 @@
 ``(r_inner, r_outer) = spec.band_radius(band, unit=band_unit)`` 是 ``spec.age_range``
 的映射值域——``age_range[1]``（最老）落在 ``r_inner``、``age_range[0]``（最年轻）
 落在 ``r_outer``。绘制窗口 ``min_age/max_age`` 只裁剪**哪些区间被画出**，不重标
-环上的半径刻度；因此同一半径在环上与在树上对应同一个年龄。让环与树在径向上逐点
-重合的办法是令环带等于树的半径范围（``band=(0.0, 1.0)``，或 ``band_unit="data"``
-时等于 ``radius_range``）。
+环上的半径刻度。但 ``band`` 本身会重标度年龄域：只有环带等于树的完整半径范围
+（``band=(0.0, 1.0)``，或 ``band_unit="data"`` 时等于 ``radius_range``）时，
+「同一半径 = 同一年龄」才成立、环段才与树逐点对齐；窄环带（如默认的
+``band=(0.9, 1.0)``）得到的是独立的、重新标度的环形图例，同一半径在环上与树上
+代表不同年龄，不能当作树的年代覆盖层使用。
 """
 
 from __future__ import annotations
@@ -34,7 +36,13 @@ from ..exceptions import (
 from ..timescale import Timescale
 from ..validation import require_age_window, require_bool, require_choice, require_number
 from .labels import abbreviate_text, auto_label_color
-from .result import GeoAxisResult, _require_skip_names, lookup_track, register_track
+from .result import (
+    GeoAxisResult,
+    _require_skip_names,
+    lookup_track,
+    register_track,
+    validate_render_params,
+)
 
 if TYPE_CHECKING:  # pragma: no cover
     from matplotlib.axes import Axes
@@ -173,6 +181,8 @@ def add_geo_ring(
         rotation=float(rotation),
         rotate_labels=rotate_labels,
     )
+    validate_render_params(params)
+    timescale = timescale if timescale is not None else Timescale()
     if key is not None:
         existing = lookup_track(ax, key)
         if existing is not None:
@@ -184,9 +194,37 @@ def add_geo_ring(
                         f"key={key!r} 已存在且绑定了不同的 spec；请 remove() 后重新 add_geo_ring()",
                     )
                 )
-            # band_unit 与 rank/ranks（单 rank 契约）同属创建期语义，不可原地
-            # 更新：从幂等更新参数中剔除，而不是让 update() 抛错（否则带 key
-            # 的重复调用必然失败）。
+            # rank 与 band_unit 属创建期语义（单 rank 契约 + 环带单位），
+            # Timescale 是数据源身份：三者不同都必须显式报错，而不是把参数
+            # 从更新请求里剔除后静默沿用旧状态（A-005）。
+            if existing.params.get("ranks") != params["ranks"]:
+                raise CoordinateError(
+                    msg(
+                        f"key={key!r} already exists with rank={existing.params['ranks']!r}; "
+                        f"the rank cannot be updated in place, remove() and add_geo_ring() again",
+                        f"key={key!r} 已存在且 rank={existing.params['ranks']!r}；"
+                        "rank 不可原地更新，请 remove() 后重新 add_geo_ring()",
+                    )
+                )
+            if existing.params.get("band_unit") != params["band_unit"]:
+                raise CoordinateError(
+                    msg(
+                        f"key={key!r} already exists with band_unit="
+                        f"{existing.params['band_unit']!r}; the band unit cannot be updated in "
+                        f"place, remove() and add_geo_ring() again",
+                        f"key={key!r} 已存在且 band_unit={existing.params['band_unit']!r}；"
+                        "band 单位不可原地更新，请 remove() 后重新 add_geo_ring()",
+                    )
+                )
+            if existing._timescale != timescale:
+                raise CoordinateError(
+                    msg(
+                        f"key={key!r} already exists bound to a different Timescale; the data "
+                        f"source cannot be updated in place, remove() and add_geo_ring() again",
+                        f"key={key!r} 已存在并绑定了不同的 Timescale；"
+                        "数据源不可原地更新，请 remove() 后重新 add_geo_ring()",
+                    )
+                )
             updatable = {
                 k: v
                 for k, v in params.items()
@@ -194,9 +232,13 @@ def add_geo_ring(
             }
             return existing.update(**updatable)
 
-    timescale = timescale if timescale is not None else Timescale()
     result = _PolarResult(ax=ax, timescale=timescale, params=params, spec=spec, key=key)
-    result.rebuild()
+    try:
+        result.rebuild()
+    except Exception:
+        # 创建失败不得留下 draw_event 回调或半成品 Artist（A-006）。
+        result.remove()
+        raise
     register_track(result)
     return result
 
@@ -367,6 +409,7 @@ class _PolarResult(GeoAxisResult):
                     )
                 )
             self._validate_band(merged)
+            merged["band"] = tuple(float(value) for value in band)
 
     def remove(self) -> None:
         """只移除环段 Artist 并断开回调，绝不触碰宿主极坐标状态。"""

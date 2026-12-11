@@ -435,3 +435,32 @@ class TestRotateLabelsRadialAlignment:
         assert texts
         for text in texts:
             assert float(text.get_rotation()) == pytest.approx(105.0, abs=1e-9)
+
+
+class TestKeyedReinvocationSemantics:
+    """A-005：同 key 的创建期语义变化必须显式报错，不得静默沿用旧状态。"""
+
+    def test_different_rank_rejected(self, polar_ax, radial):
+        _fig, ax = polar_ax
+        add_geo_ring(ax, spec=radial, rank="Period", key="ring")
+        with pytest.raises(CoordinateError, match="rank"):
+            add_geo_ring(ax, spec=radial, rank="Epoch", key="ring")
+
+    def test_different_band_unit_rejected(self, polar_ax, radial):
+        _fig, ax = polar_ax
+        add_geo_ring(ax, spec=radial, rank="Period", key="ring", band=(0.9, 1.0))
+        with pytest.raises(CoordinateError, match=r"band_unit|band"):
+            add_geo_ring(
+                ax, spec=radial, rank="Period", key="ring", band=(0.9, 1.0), band_unit="data"
+            )
+
+    def test_different_timescale_rejected(self, polar_ax, radial):
+        import warnings
+
+        _fig, ax = polar_ax
+        add_geo_ring(ax, spec=radial, rank="Period", key="ring")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            other = Timescale(version="2024/12")
+        with pytest.raises(CoordinateError, match="Timescale"):
+            add_geo_ring(ax, spec=radial, rank="Period", key="ring", timescale=other)

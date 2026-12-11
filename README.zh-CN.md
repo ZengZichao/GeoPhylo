@@ -127,8 +127,9 @@ list(ts.iter_intervals(ranks=["Epoch"], min_age=0, max_age=66))
 ## 环形树（实验性）
 
 见 [examples/circular_tree.py](examples/circular_tree.py)。树由用户绘制，树和
-`add_geo_ring()` 必须共用同一个 `RadialSpec` 实例。这样环上某半径处的年龄与树上
-同一半径处的年龄，就在构造上保持一致。
+`add_geo_ring()` 必须共用同一个 `RadialSpec` 实例。使用树的完整半径域
+（`band=(0.0, 1.0)`）时，环上某半径处的年龄与树上同一半径处的年龄在构造上一致；
+窄环带（如默认的 `(0.9, 1.0)`）画出的是独立重标度的环形图例，不是同龄覆盖层。
 
 ## 数据溯源与许可
 
@@ -187,8 +188,9 @@ mypy
 `10.5281/zenodo.23060662`、Version DOI 为 `10.5281/zenodo.23060663`；
 自 v0.1.1 起的 release 由 Zenodo GitHub 集成归档在 Concept DOI
 `10.5281/zenodo.23093968` 下，v0.1.1 的 Version DOI 为
-`10.5281/zenodo.23093969`，当前版本 v0.2.1 的 Version DOI 为
-`10.5281/zenodo.23689216`）；并按 CC BY 4.0 许可的要求，另行引用
+`10.5281/zenodo.23093969`，v0.2.1 的 Version DOI 为
+`10.5281/zenodo.23689216`；v0.2.2 经同一集成归档，DOI 记录在该 tag 的
+release notes 中）；并按 CC BY 4.0 许可的要求，另行引用
 《国际年代地层表》（署名要求详见 [NOTICE](NOTICE)）。
 
 ## 许可

@@ -15,10 +15,12 @@
   - 文件：`chart.ttl`
   - 上游文件 SHA-256：`0158959e8fdae2a8bdbb14ca3e424d2370362cd8dfc8af86e7be73c74368b355`
   - 仓库内副本：`tools/source/ics-chart-v2026-06.5.ttl`
-- “钉定输入”不是一句文字声明，而是可机器复核的四重断言：`versions.json` 顶层
-  `pinned_input.{file,sha256,bytes}` == 随仓库归档的副本的 SHA-256 == 两份
-  快照的 `source.source_sha256` == 构建时 `--source-sha256` 与实际读入字节的比对
-  结果。四者不符时直接拒绝产出。
+- “钉定输入”不是一句文字声明，而是可机器复核的断言，并**逐版本**记录在
+  `versions.json`（`versions[<version>].pinned_input.{file,sha256}`）：声明的
+  SHA-256 必须等于随仓库归档副本的哈希、快照的 `source.source_sha256` 与构建时
+  实际读入字节的哈希。当前 2024/12 与 2026/06 共用同一输入，因此顶层
+  `pinned_input.{file,sha256,bytes}` 只记录一次；未来来自另一份 TTL 的图表版本
+  自带条目，并列入 `pinned_inputs`。任何不符直接拒绝产出。
 - 守卫代码在 `tools/build_snapshot.py::rebuild_index` 与
   `tests/test_snapshot_provenance.py`，后者包含篡改即失败的用例。
 - 图表版本与快照文件的对应关系（每个图表版式只发布一个修订）：
@@ -56,6 +58,10 @@
   `--tag`、`--commit`、`--source-sha256`、抓取时间、上游陈述计数（`parse_stats`）、
   边界回退清单、修复清单（`integrity_repairs`）、名称推导清单、别名去重清单、
   qualifier 分布和警告。
+- 加载时对安装产物做运行期核验：payload 哈希、文件内的 `chart_version` 与
+  `snapshot_revision`、以及 `PROVENANCE.md` 是否存在；已发布快照缺失出处文档
+  属于错误，不是可静默的回落。加载器还执行交叉约束：`present` 边界必须在两个
+  轴上同时为 present 且年龄为 0；0 Ma 查询要求区间实际覆盖 0 Ma。
 - 生成日志命名规范：`tools/build-logs/<snapshot-name>.log.json`，即
   `ics_chart-2026-06.log.json`、`ics_chart-2024-12.log.json`。日志默认路径以
   **仓库根**为锚点（`default_log_path()`），在任意子目录执行同一条命令都落在同一
@@ -71,6 +77,9 @@
   `geophylo/data/snapshots/diff-2024-12_to_2026-06.json`。
   - 头部记录双方的图表版本、`snapshot_revision`、`payload_sha256` 和
     `source_sha256`，正文逐字段列出每条受影响记录的变化。
+  - `boundary_metadata_changes` 一节列出**不改变年龄**的边界修订（例如共享该
+    边界的所有记录一致地修订不确定度），按边界年龄分组；同一年龄、同一子字段
+    出现冲突的迁移写法时显式报错。文件声明 `schema_version: 2`。
   - `boundary_age_changes` 一节把同一共享边界在多条记录上的传播收敛为一处变化；
     共享边界上出现两种不同的误差迁移时显式失败，绝不静默保留首条。
   - 该文件不得手改：`tests/test_snapshot_provenance.py` 会在内存里重算，并与随包

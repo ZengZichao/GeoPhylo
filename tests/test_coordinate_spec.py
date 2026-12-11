@@ -79,6 +79,42 @@ class TestAgeToData:
         with pytest.raises(CoordinateError):
             spec.age_to_data(True)
 
+    def test_scaled_host_coordinates_match_review_counterexample(self):
+        """A-003 反例：原始根距离 5、2 Ma/单位、root_age=100 → 年龄 90 的宿主位置是 5。
+
+        data_per_ma = 1 / age_conversion = 0.5，``age_to_data(90)`` 必须是 5，
+        而不是忽略换算比例后的 10。
+        """
+        spec = CoordinateSpec.root_distance(
+            time_axis="x",
+            age_range=(0.0, 100.0),
+            root_age=100.0,
+            data_per_ma=0.5,
+        )
+        assert spec.age_to_data(90.0) == pytest.approx(5.0, abs=ANALYTIC_TOL)
+        assert spec.age_to_data(100.0) == pytest.approx(0.0, abs=ANALYTIC_TOL)
+        assert spec.data_to_age(5.0) == pytest.approx(90.0, abs=ANALYTIC_TOL)
+
+    def test_negative_scale_expresses_direction_and_origin(self):
+        """纵向布局（根在最大端）由负比例与原点共同表达（A-003）。"""
+        spec = CoordinateSpec.root_distance(
+            time_axis="y",
+            age_range=(0.0, 100.0),
+            root_age=100.0,
+            data_per_ma=-0.5,
+            data_origin=10.0,
+        )
+        # root 位于 y=10；年龄 90 的节点在 y=5（远离根的方向为 y 减小）。
+        assert spec.age_to_data(100.0) == pytest.approx(10.0)
+        assert spec.age_to_data(90.0) == pytest.approx(5.0)
+        assert spec.data_to_age(5.0) == pytest.approx(90.0)
+
+    def test_data_origin_in_absolute_mode(self):
+        spec = CoordinateSpec.absolute(time_axis="x", age_range=(0.0, 100.0), data_origin=5.0)
+        assert spec.age_to_data(0.0) == pytest.approx(5.0)
+        assert spec.age_to_data(100.0) == pytest.approx(105.0)
+        assert spec.data_to_age(5.0) == pytest.approx(0.0)
+
 
 class TestTruthTable:
     """真值表：同一年龄的 patch 数据坐标与轴方向无关（仅显示方向不同）。"""

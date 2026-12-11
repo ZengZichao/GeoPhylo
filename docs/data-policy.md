@@ -18,11 +18,14 @@ compliance and update procedure of the ICS snapshots bundled with `geophylo`
   - Upstream file SHA-256:
     `0158959e8fdae2a8bdbb14ca3e424d2370362cd8dfc8af86e7be73c74368b355`
   - Vendored copy: `tools/source/ics-chart-v2026-06.5.ttl`
-- "Pinned input" is not a prose claim but a machine-checkable quadruple assertion:
-  the top-level `pinned_input.{file,sha256,bytes}` of `versions.json` == the
-  SHA-256 of the copy archived in the repository == the `source.source_sha256`
-  of both snapshots == the result of comparing `--source-sha256` against the
-  bytes actually read at build time. Any mismatch rejects the output outright.
+- "Pinned input" is not a prose claim but a machine-checkable assertion recorded
+  **per version** in `versions.json` (`versions[<version>].pinned_input.{file,sha256}`):
+  the declared SHA-256 must equal the SHA-256 of the copy archived in the
+  repository, the snapshot's `source.source_sha256`, and the bytes actually read
+  at build time. The current 2024/12 and 2026/06 pair shares one input, so the
+  top-level `pinned_input.{file,sha256,bytes}` records it once; a future chart
+  built from a different TTL carries its own entry and is listed under
+  `pinned_inputs`. Any mismatch rejects the output outright.
 - The guard code lives in `tools/build_snapshot.py::rebuild_index` and
   `tests/test_snapshot_provenance.py`; the latter includes tamper-must-fail
   cases.
@@ -82,6 +85,13 @@ repository they are recorded separately and must not be conflated:
   logs are tracked in the repository as provenance artefacts: `.gitignore` must
   not ignore them, and no ignore rule that matches
   `tools/build-logs/*.log.json` may be introduced. This clause is normative.
+- At load time the installed snapshots are verified against the index: the
+  payload hash, the file's own `chart_version` and `snapshot_revision`, and the
+  presence of `PROVENANCE.md`; a published snapshot without its provenance
+  document is an error, not a silent fallback. The loader also enforces
+  cross-field constraints: a `present` boundary must be `present` on both axes
+  and have age 0, and a 0 Ma query requires an interval that actually covers
+  0 Ma.
 - The generation logs of both snapshots are archived in `tools/build-logs/`,
   produced by the same command as above. Re-running `tools/build_snapshot.py`
   must reproduce the snapshots byte-for-byte
@@ -100,6 +110,11 @@ repository they are recorded separately and must not be conflated:
     boundary across multiple records into a single change; two different
     uncertainty migrations on the same shared boundary fail explicitly — the
     first one is never silently kept.
+  - The `boundary_metadata_changes` section lists boundary revisions that do
+    **not** move the age (for example a consistent uncertainty change on every
+    record that shares that boundary), grouped by boundary age; a conflicting
+    transition of the same subfield at the same age fails explicitly. The file
+    declares `schema_version: 2`.
   - The file must not be edited by hand: `tests/test_snapshot_provenance.py`
     recomputes it in memory and compares it with the shipped bytes.
 

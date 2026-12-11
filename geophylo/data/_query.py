@@ -100,16 +100,15 @@ def resolve_age(
 
 
 def present_youngest(pool: Sequence[Interval]) -> list[Interval]:
-    """``0.0 Ma`` 的合法归属：年轻端就是 0 Ma 或以「present」定义的区间。
+    """``0.0 Ma`` 的合法归属：年轻端实际覆盖 0 Ma 的区间。
 
-    内置快照里两者等价（``younger_ma == 0`` ⟺ ``definition == "present"``，
-    实测 0 处不符）；pyrolite 公开表没有 ``definition``，因此按 0 Ma 一侧判定。
+    「``definition == "present"``」不能单独作为充分条件：那只声明了边界的
+    状态，不证明区间真的覆盖现今。加载期已把非零年龄的 present 边界判为非法
+    （A-012），这里再以 ``younger_ma <= SNAP_TOL`` 作为查询期的实际覆盖检查，
+    两层共同保证 0 Ma 查询不会落入只覆盖过去的区间。pyrolite 公开表没有
+    ``definition``，同样由覆盖条件判定。
     """
-    return [
-        interval
-        for interval in pool
-        if interval.younger_ma <= SNAP_TOL or interval.younger_boundary.definition == "present"
-    ]
+    return [interval for interval in pool if interval.younger_ma <= SNAP_TOL]
 
 
 def rank_traversal_order(intervals: Iterable[Interval]) -> list[Interval]:

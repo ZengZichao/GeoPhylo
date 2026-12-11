@@ -6,6 +6,45 @@ All notable changes to this project are documented in this file. Data changes
 are listed separately from code changes (scientific data changes trigger at
 least a minor release; transcription fixes are listed even when patch-level).
 
+## [0.2.2] - 2026-12-11
+
+Contract, lifecycle and evidence-chain correctness release. The public API is
+unchanged and the bundled data files are unchanged.
+
+### Fixed
+- The adapters now carry the host-coordinate scale, origin and direction into
+  `CoordinateSpec` (`data_per_ma`, `data_origin`), so a non-unit
+  `age_conversion` no longer leaves the strip in a different coordinate system
+  from the drawn tree; non-linear callable conversions are rejected explicitly.
+- Labels and ticks are generated only inside the intersection of the declared
+  window with the host's visible age domain; out-of-view intervals can no
+  longer have labels clamped onto the visible edge.
+- Re-invoking `add_geo_axis()` / `add_geo_ring()` with the same key but a
+  different `Timescale`, rank or `band_unit` raises instead of silently keeping
+  the old state.
+- `update()` normalises `min_age=None` / `max_age=None`, validates colours
+  before committing, and rolls back on a rebuild failure; a failed creation
+  removes its inset Axes and disconnects its draw callback.
+- A `thickness_ratio` update rebuilds the inset bounds; per-label pixel budgets
+  are recomputed from the current axes size on every layout pass; rotated-label
+  bounds use the projected box for any rotation angle.
+- The key registry is owned by the host Axes instead of a global weak-key map,
+  removing the global strong-reference chain.
+- Snapshot loading verifies the file's `chart_version` and `snapshot_revision`
+  against the index; a missing PROVENANCE document is an error; `present`
+  boundaries must be at 0 Ma on both axes, and a 0 Ma query requires actual
+  coverage.
+- `versions.json` records the pinned input per version and supports multiple
+  independent sources; `make_diff.py` accepts metadata-only boundary updates
+  and lists them in the new `boundary_metadata_changes` section (diff schema 2).
+- The baseline refresh script runs structural checks first, aborts on a
+  non-zero generator exit code, and uses `-k` for single-test selection; the
+  wheel/sdist licence checks match exact member paths and check every artefact
+  and version.
+- The release workflow runs the full blocking gate on the same commit and
+  checks the tag against the package version; the CI coverage summary reads
+  `GITHUB_STEP_SUMMARY` from the environment.
+
 ## [0.2.1] - 2026-10-27
 
 Diagnostics and documentation fix release. The public API, the default

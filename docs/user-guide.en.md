@@ -1,6 +1,6 @@
 # GeoPhylo User Guide
 
-**Version**: corresponds to GeoPhylo 0.2.1 (including the experimental symbols)
+**Version**: corresponds to GeoPhylo 0.2.2 (including the experimental symbols)
 **Requirements**: Python 3.11–3.14 · Matplotlib ≥ 3.10, < 4 · NumPy ≥ 1.25
 **Companion Chinese document**: [user-guide.zh.md](user-guide.zh.md)
 
@@ -599,10 +599,13 @@ from geophylo import remove_all
 remove_all(ax)   # remove every track on this host, returns the count
 ```
 
-Re-adding the same `key`: different `spec` or `position` raises
-`CoordinateError`; otherwise the call is equivalent to `update()`. The registry
-is a weak-keyed map per host Axes (garbage-collected with the Axes) and is not
-thread-safe, consistent with Matplotlib's single-threaded figure assumption.
+Re-adding the same `key`: a different `spec`, `position` or `Timescale` (the
+data source) raises `CoordinateError`; otherwise the call is equivalent to
+`update()`. The registry state is stored on the host Axes object itself, so it
+is collected together with the Axes once the figure is closed and external
+references are dropped; there is no process-wide strong-reference chain. The
+registry is not thread-safe, consistent with Matplotlib's single-threaded
+figure assumption.
 
 ---
 
@@ -723,11 +726,15 @@ Five hard constraints:
    `spec.age_range` is mapped onto the converted band `(r_inner, r_outer)`, with
    `max_age → r_inner` and `min_age → r_outer`. Every segment therefore lies
    inside the band and has a positive height (a younger boundary gives a larger
-   radius). `min_age`/`max_age` only clip *which* intervals are drawn — they
-   never rescale the ring, so a radius corresponds to the same age on the ring
-   and on the tree. To make ring and tree coincide radially, give the band the
-   tree's radius range (`band=(0.0, 1.0)`, or `band_unit="data"` with
-   `band=radius_range`);
+   radius). `min_age`/`max_age` only clip *which* intervals are drawn and never
+   rescale the ring. The band, however, **rescales the age domain**: it maps
+   `spec.age_range` affinely onto the requested radius range. A radius therefore
+   corresponds to the same age on the ring and on the tree **only when the band
+   equals the tree's full radius range** (`band=(0.0, 1.0)`, or
+   `band_unit="data"` with `band=radius_range`). A narrow band such as
+   `band=(0.9, 1.0)` produces an independent, rescaled ring legend: the same
+   radius then means different ages on the ring and on the tree, and it cannot
+   serve as an age overlay for the tree;
 5. **The radial view is never modified**: `set_rlim()`/`set_rorigin()` are never
    called; a band falling outside the current `rlim` raises
    `InvalidRadiusError` reporting both the current limits and the request.
@@ -774,8 +781,9 @@ for clade in tree.find_clades():
         ax.plot([theta[id(clade)], theta[id(child)]],
                 [radius[id(clade)], radius[id(child)]], color="black", lw=0.8)
 
-# 2) Draw the ring: the same RadialSpec instance guarantees point-for-point
-#    consistency between the ring's age at a radius and the tree's.
+# 2) Draw the ring: a narrow band is an independent, rescaled legend, not a
+#    same-age overlay for the tree. For a tree-aligned age overlay use the
+#    tree's full radius range: band=(0.0, 1.0).
 result = add_geo_ring(ax, spec=radial, rank="Period", band=(0.92, 1.0))
 fig.savefig("circular_tree.png", dpi=300)
 ```

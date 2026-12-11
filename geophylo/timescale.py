@@ -23,7 +23,6 @@ from typing import TYPE_CHECKING
 from ._i18n import msg
 from .data.builtin import SnapshotBackend, load_snapshot, snapshot_provenance
 from .data.models import BackendMetadata, Interval
-from .exceptions import DataValidationError
 from .validation import CORE_RANKS
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -104,14 +103,15 @@ class Timescale:
             )
 
     def _read_provenance(self) -> dict | None:
-        """内置快照的出处披露；离线/自定义/pyrolite 数据无已发布出处时为 ``None``。"""
+        """内置快照的出处披露；离线/自定义/pyrolite 数据无已发布出处时为 ``None``。
+
+        经 ``versions.json`` 加载的已发布快照必须能读到出处：``PROVENANCE.md``
+        缺失是安装产物损坏，错误必须传播，不能与「合法离线无出处」混为一谈
+        而静默运行（A-011）。
+        """
         if not self._published or not isinstance(self._backend, SnapshotBackend):
             return None
-        try:
-            return snapshot_provenance(self.version)
-        except DataValidationError:
-            # ``from_json()`` 的离线载荷或未被索引收录的版本：不存在可披露的发布出处。
-            return None
+        return snapshot_provenance(self.version)
 
     @classmethod
     def from_json(cls, path: str | Path) -> Timescale:
@@ -145,6 +145,30 @@ class Timescale:
     def version(self) -> str:
         """数据版本（内置快照为 chart_version）。"""
         return str(self._backend.metadata.data_version)
+
+    def __eq__(self, other: object) -> bool:
+        """语义相等：同类型后端、同版本、且内置快照的载荷哈希一致。
+
+        ``add_geo_axis()``/``add_geo_ring()`` 的重复创建用它与旧实例比较
+        ``Timescale``（A-005）：相同即幂等，不同则显式报错要求 remove 后重建。
+        自定义后端按对象身份比较——无法证明两个实例内容相同时不静默视为相同。
+        """
+        if not isinstance(other, Timescale):
+            return NotImplemented
+        if type(self._backend) is not type(other._backend):
+            return False
+        if self.version != other.version:
+            return False
+        if isinstance(self._backend, SnapshotBackend) and isinstance(
+            other._backend, SnapshotBackend
+        ):
+            # 载荷哈希在快照加载时总会计算（不依赖索引里的出处披露），
+            # 因此两个内容相同的离线实例也按幂等处理。
+            return self._backend.payload_sha256 == other._backend.payload_sha256
+        return self._backend is other._backend
+
+    def __hash__(self) -> int:
+        return hash((type(self._backend).__name__, self.version))
 
     # -- 查询 -------------------------------------------------------------
 

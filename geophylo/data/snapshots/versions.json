@@ -20,6 +20,10 @@
         "generation_log": "tools/build-logs/ics_chart-2024-12.log.json",
         "generator_flag": "--to 2024/12",
         "reverted_boundary_count": 10
+      },
+      "pinned_input": {
+        "file": "tools/source/ics-chart-v2026-06.5.ttl",
+        "sha256": "0158959e8fdae2a8bdbb14ca3e424d2370362cd8dfc8af86e7be73c74368b355"
       }
     },
     "2026/06": {
@@ -31,7 +35,11 @@
         "version": "0.1.0"
       },
       "payload_sha256": "4e5603d30aa397c86d469077a8ede7bd454470d3a31d179b2544debb05861fb0",
-      "provenance_sha256": "0eadb237d38a813b36f84ef961c1e39926dcb5483c700d5838ecb11e46f881c9"
+      "provenance_sha256": "0eadb237d38a813b36f84ef961c1e39926dcb5483c700d5838ecb11e46f881c9",
+      "pinned_input": {
+        "file": "tools/source/ics-chart-v2026-06.5.ttl",
+        "sha256": "0158959e8fdae2a8bdbb14ca3e424d2370362cd8dfc8af86e7be73c74368b355"
+      }
     }
   },
   "pinned_input": {

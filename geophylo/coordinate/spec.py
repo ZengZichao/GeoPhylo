@@ -17,7 +17,7 @@ from ..validation import (
     require_linear_numeric_axes,
     require_time_axis,
 )
-from .transform import age_to_data
+from .transform import age_to_data, data_to_age
 
 if TYPE_CHECKING:  # pragma: no cover
     from matplotlib.axes import Axes
@@ -27,12 +27,22 @@ __all__ = ["CoordinateSpec"]
 
 @dataclass(frozen=True)
 class CoordinateSpec:
-    """声明 ``time_axis``、``mode``、``age_range`` 与 ``root_age`` 的冻结契约。"""
+    """声明 ``time_axis``、``mode``、``age_range`` 与 ``root_age`` 的冻结契约。
+
+    ``data_per_ma`` 给出宿主坐标的比例（宿主数据单位 / Ma，默认 1.0）与方向
+    （根距离模式允许为负），``data_origin`` 给出宿主坐标的原点。适配器在
+    branch length 单位不是 Ma 时（``age_conversion`` ≠ 1）用
+    ``data_per_ma = 1 / age_conversion``、以及布局实际的根位置填写这两个字段；
+    否则条带会画在错误的宿主坐标上。任意无法用比例表达的 callable 换算会被
+    适配器拒绝。
+    """
 
     time_axis: Literal["x", "y"]
     mode: Literal["absolute_age", "root_distance"]
     age_range: tuple[float, float]  # (min_age, max_age)，要求 0 <= min_age < max_age
     root_age: float | None = None  # mode == "root_distance" 时必填，否则必须为 None
+    data_per_ma: float = 1.0  # 宿主数据单位 / Ma；根距离模式允许为负
+    data_origin: float = 0.0  # 宿主坐标原点（根距离模式为根位置）
 
     def __post_init__(self) -> None:
         require_time_axis(self.time_axis)
@@ -111,12 +121,76 @@ class CoordinateSpec:
                     'mode="absolute_age" 时 root_age 必须为 None；根年龄只属于 root_distance 模式',
                 )
             )
+        scale = self.data_per_ma
+        if isinstance(scale, bool) or not isinstance(scale, (int, float)):
+            raise CoordinateError(
+                msg(
+                    f"data_per_ma must be a number, got {scale!r}",
+                    f"data_per_ma 必须是数值，得到 {scale!r}",
+                )
+            )
+        scale = float(scale)
+        if not math.isfinite(scale) or scale == 0:
+            raise CoordinateError(
+                msg(
+                    f"data_per_ma must be a non-zero finite value, got {self.data_per_ma!r}",
+                    f"data_per_ma 必须为非零有限值，得到 {self.data_per_ma!r}",
+                )
+            )
+        if self.mode == "absolute_age" and scale < 0:
+            raise CoordinateError(
+                msg(
+                    f"absolute_age mode requires data_per_ma > 0, got {self.data_per_ma!r}; "
+                    f"axis direction belongs to the Matplotlib view transform",
+                    f"absolute_age 模式要求 data_per_ma > 0，得到 {self.data_per_ma!r}；"
+                    "轴方向由 Matplotlib 的视图变换负责",
+                )
+            )
+        object.__setattr__(self, "data_per_ma", scale)
+        origin = self.data_origin
+        if isinstance(origin, bool) or not isinstance(origin, (int, float)):
+            raise CoordinateError(
+                msg(
+                    f"data_origin must be a number, got {origin!r}",
+                    f"data_origin 必须是数值，得到 {origin!r}",
+                )
+            )
+        origin = float(origin)
+        if not math.isfinite(origin):
+            raise CoordinateError(
+                msg(
+                    f"data_origin must be finite, got {self.data_origin!r}",
+                    f"data_origin 必须是有限值，得到 {self.data_origin!r}",
+                )
+            )
+        object.__setattr__(self, "data_origin", origin)
 
     # -- 纯函数 -----------------------------------------------------------
 
     def age_to_data(self, age_ma: float) -> float:
         """年龄 → 数据坐标。不处理轴反向（视图变换已负责）。"""
-        return age_to_data(age_ma, mode=self.mode, age_range=self.age_range, root_age=self.root_age)
+        return age_to_data(
+            age_ma,
+            mode=self.mode,
+            age_range=self.age_range,
+            root_age=self.root_age,
+            data_per_ma=self.data_per_ma,
+            data_origin=self.data_origin,
+        )
+
+    def data_to_age(self, data_value: float) -> float:
+        """数据坐标 → 年龄（``age_to_data`` 的精确逆；不施加 ``age_range`` 检查）。
+
+        用于把宿主可见 limits 换算成年龄域（A-004 的可见域求交）；宿主 limits
+        可以合法地落在 ``age_range`` 之外，因此这里不做域校验。
+        """
+        return data_to_age(
+            data_value,
+            mode=self.mode,
+            root_age=self.root_age,
+            data_per_ma=self.data_per_ma,
+            data_origin=self.data_origin,
+        )
 
     # -- 构造入口 ----------------------------------------------------------
 
@@ -126,9 +200,18 @@ class CoordinateSpec:
         *,
         time_axis: Literal["x", "y"],
         age_range: tuple[float, float],
+        data_per_ma: float = 1.0,
+        data_origin: float = 0.0,
     ) -> CoordinateSpec:
         """``absolute_age`` 模式的显式构造入口。"""
-        return cls(time_axis=time_axis, mode="absolute_age", age_range=age_range, root_age=None)
+        return cls(
+            time_axis=time_axis,
+            mode="absolute_age",
+            age_range=age_range,
+            root_age=None,
+            data_per_ma=data_per_ma,
+            data_origin=data_origin,
+        )
 
     @classmethod
     def root_distance(
@@ -137,10 +220,17 @@ class CoordinateSpec:
         time_axis: Literal["x", "y"],
         age_range: tuple[float, float],
         root_age: float,
+        data_per_ma: float = 1.0,
+        data_origin: float = 0.0,
     ) -> CoordinateSpec:
         """``root_distance`` 模式的显式构造入口。"""
         return cls(
-            time_axis=time_axis, mode="root_distance", age_range=age_range, root_age=root_age
+            time_axis=time_axis,
+            mode="root_distance",
+            age_range=age_range,
+            root_age=root_age,
+            data_per_ma=data_per_ma,
+            data_origin=data_origin,
         )
 
     @classmethod
@@ -151,13 +241,17 @@ class CoordinateSpec:
         mode: Literal["absolute_age", "root_distance"],
         time_axis: Literal["x", "y"],
         root_age: float | None = None,
+        data_per_ma: float = 1.0,
+        data_origin: float = 0.0,
         acknowledge_inference: bool = False,
     ) -> CoordinateSpec:
         """唯一的范围推断入口，且默认拒绝执行。
 
         推断读取宿主 Axes 当前的 view limits（``get_xlim()``/``get_ylim()``）；
         轴被反向时返回的 ``(left, right)`` 可能 ``left > right``，入口统一按
-        数值大小归一化为 ``(min, max)`` 后再构造。
+        数值大小归一化为 ``(min, max)`` 后再构造。``data_per_ma`` /
+        ``data_origin`` 与构造入口同义：前者的符号在根距离模式下表达方向。
+        推断出的 ``age_range`` 始终以 Ma 表示。
         """
         if not acknowledge_inference:
             raise CoordinateError(
@@ -191,10 +285,35 @@ class CoordinateSpec:
                 )
             )
         require_linear_numeric_axes(ax)
+        scale = float(data_per_ma)
+        if not math.isfinite(scale) or scale == 0:
+            raise InvalidRangeError(
+                msg(
+                    f"data_per_ma must be a non-zero finite value, got {data_per_ma!r}",
+                    f"data_per_ma 必须为非零有限值，得到 {data_per_ma!r}",
+                )
+            )
+        if mode == "absolute_age" and scale < 0:
+            raise InvalidRangeError(
+                msg(
+                    f"absolute_age mode requires data_per_ma > 0, got {data_per_ma!r}",
+                    f"absolute_age 模式要求 data_per_ma > 0，得到 {data_per_ma!r}",
+                )
+            )
+        origin = float(data_origin)
+        if not math.isfinite(origin):
+            raise InvalidRangeError(
+                msg(
+                    f"data_origin must be finite, got {data_origin!r}",
+                    f"data_origin 必须是有限值，得到 {data_origin!r}",
+                )
+            )
         limits = ax.get_xlim() if time_axis == "x" else ax.get_ylim()
         lo, hi = sorted(float(v) for v in limits)
         if mode == "absolute_age":
-            if lo < 0:
+            age_lo, age_hi = (lo - origin) / scale, (hi - origin) / scale
+            age_lo, age_hi = min(age_lo, age_hi), max(age_lo, age_hi)
+            if age_lo < 0:
                 raise InvalidRangeError(
                     msg(
                         f"the host Axes data range [{lo}, {hi}] contains negative values and "
@@ -203,18 +322,33 @@ class CoordinateSpec:
                         "（年龄以 Ma 为单位且非负）",
                     )
                 )
-            return cls.absolute(time_axis=time_axis, age_range=(lo, hi))
+            return cls.absolute(
+                time_axis=time_axis,
+                age_range=(age_lo, age_hi),
+                data_per_ma=scale,
+                data_origin=origin,
+            )
         assert root_age is not None  # absolute_age 分支已在上方拒绝 None
         root = float(root_age)
-        age_lo, age_hi = root - hi, root - lo
+        age_a = root - (lo - origin) / scale
+        age_b = root - (hi - origin) / scale
+        age_lo, age_hi = min(age_a, age_b), max(age_a, age_b)
         if age_lo < 0 or age_hi <= 0:
             raise InvalidRangeError(
                 msg(
                     f"the host Axes data range [{lo}, {hi}] yields an illegal age_range [{age_lo}, "
-                    f"{age_hi}] under root_age={root}; root_age must not be smaller than the "
+                    f"{age_hi}] under root_age={root}, data_per_ma={scale} and "
+                    f"data_origin={origin}; root_age must not be smaller than the age at the "
                     f"upper end of the data range",
-                    f"宿主 Axes 数据范围 [{lo}, {hi}] 在 root_age={root} 下推出非法 age_range "
-                    f"[{age_lo}, {age_hi}]；root_age 不得小于数据范围上界",
+                    f"宿主 Axes 数据范围 [{lo}, {hi}] 在 root_age={root}、data_per_ma={scale}、"
+                    f"data_origin={origin} 下推出非法 age_range [{age_lo}, {age_hi}]；"
+                    "root_age 不得小于数据范围上界对应的年龄",
                 )
             )
-        return cls.root_distance(time_axis=time_axis, age_range=(age_lo, age_hi), root_age=root)
+        return cls.root_distance(
+            time_axis=time_axis,
+            age_range=(age_lo, age_hi),
+            root_age=root,
+            data_per_ma=scale,
+            data_origin=origin,
+        )

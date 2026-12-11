@@ -7,7 +7,7 @@ DOI（步骤 2），以及**只需一次**的 PyPI Trusted Publishing 登记（�
 每次发布都自动完成）。仓库内已把所有元数据准备好，唯一待填的是 Zenodo 铸出
 Concept DOI 后的 `CITATION.cff` 占位符（见下方“粘贴位置”）。
 
-版本号当前为 `0.2.1`，必须在以下五处保持一致（发布前请再次核对）：
+版本号当前为 `0.2.2`，必须在以下五处保持一致（发布前请再次核对）：
 `geophylo/_version.py`、`pyproject.toml`、`CITATION.cff`、`.zenodo.json`
 和 `CHANGELOG.md` 的版本标题（`tests/test_packaging.py` 的
 `test_version_agrees_across_release_files` 正是钉这五处）。
@@ -16,13 +16,20 @@ Concept DOI 后的 `CITATION.cff` 占位符（见下方“粘贴位置”）。
 
 ## 步骤 1 — 公开仓库并创建 release
 
+0. **冻结记录。** 打 tag 前先在待发布提交上跑阻塞门禁
+   （`pytest -m "not performance" -v --mpl --mpl-baseline-path=tests/baseline_images`），
+   并把提交 SHA、构建出的 wheel 与 sdist 的 SHA-256、门禁运行的
+   Python/Matplotlib/NumPy 版本以及交付图件的哈希写进该 tag 的 release notes。
+   `.github/workflows/release.yml` 的 `verify` job 会在 tag 上重跑同一门禁并核对
+   tag 与包版本，通过后才开始构建与发布。`tests/baseline_images/` 的变更必须与
+   对应的渲染改动在同一提交中，并附图像 diff 的人工审核记录。
 1. GitHub → 目标仓库 → **Settings → General → Danger Zone → Change repository
    visibility → Make public**。公开前确认工作树干净，即 `git status --short` 没有
    任何输出。
 2. 打标签并发布 release（本地命令，二选一；标签名是 `v` 前缀 + 版本串）：
 
    ```bash
-   VERSION=0.2.1   # 本次发布的版本号
+   VERSION=0.2.2   # 本次发布的版本号
    git tag -a "v${VERSION}" -m "GeoPhylo ${VERSION}"
    git push origin main "v${VERSION}"
    gh release create "v${VERSION}" --latest --title "GeoPhylo ${VERSION}" --generate-notes
@@ -33,11 +40,12 @@ Concept DOI 后的 `CITATION.cff` 占位符（见下方“粘贴位置”）。
 
 3. **`.zenodo.json` 必须位于该 tag 指向的提交里**（Zenodo 读的是 release 的
    快照，不是分支 HEAD）。上一步先提交、后打标签即可满足。
-4. **构建产物的挂载是自动的**：tag 推送会触发 `.github/workflows/release.yml`
-   —— 它构建 sdist + wheel，跑一遍与 ci.yml packaging job 相同的 clean-room
-   校验，然后把两个产物挂到该 tag 对应的 GitHub Release（Release 已存在则
-   追加，不存在则以 `--generate-notes` 创建）。因此上面第 2 步的
-   `gh release create` 不带构建产物也没关系。
+4. **构建产物的挂载是自动的**：tag 推送会触发 `.github/workflows/release.yml`。
+   其 `verify` job 先重跑阻塞门禁并核对 tag 与包版本，通过后
+   `build-and-attach` 才构建 sdist + wheel、跑一遍与 ci.yml packaging job 相同的
+   clean-room 校验，并把两个产物挂到该 tag 对应的 GitHub Release（Release 已存在
+   则追加，不存在则以 `--generate-notes` 创建）；PyPI 发布同样等待这一 job。
+   因此上面第 2 步的 `gh release create` 不带构建产物也没关系。
 
 ## 步骤 2 — 铸造 Zenodo DOI
 

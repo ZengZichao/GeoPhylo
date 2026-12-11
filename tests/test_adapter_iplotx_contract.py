@@ -121,6 +121,42 @@ class TestAgeConversionApplied:
         with pytest.raises(geophylo.CoordinateError, match="age_conversion"):
             spec_from_iplotx(artist, time_axis="x", age_conversion=lambda bl: -bl, root_age=100.0)
 
+    def test_host_mapping_records_scale_and_origin(self):
+        """A-003：根在 x=10、2 Ma/单位时，合同必须把比例与原点一起带出。"""
+        artist = _StubTreeArtist(
+            {"n1": (10.0, 0.0), "n2": (15.0, 1.0)},
+            internal={"root": "n1"},
+        )
+        spec = spec_from_iplotx(artist, time_axis="x", age_conversion=2.0, root_age=100.0)
+        assert spec.data_per_ma == pytest.approx(0.5)
+        assert spec.data_origin == pytest.approx(10.0)
+        # 根距离 5 原始单位 = 10 Ma → 年龄 90；宿主坐标应正好是布局里的 15。
+        assert spec.age_to_data(90.0) == pytest.approx(15.0)
+        assert spec.age_to_data(100.0) == pytest.approx(10.0)
+        assert spec.data_to_age(15.0) == pytest.approx(90.0)
+
+    def test_vertical_layout_direction_is_recorded(self):
+        """A-003：纵向布局根在最大端时，方向（负比例）必须进入返回契约。"""
+        artist = _StubTreeArtist(
+            {"n1": (0.0, 10.0), "n2": (1.0, 5.0)},
+            internal={"root": "n1"},
+        )
+        spec = spec_from_iplotx(artist, time_axis="y", age_conversion=2.0, root_age=100.0)
+        assert spec.data_per_ma == pytest.approx(-0.5)
+        assert spec.age_to_data(90.0) == pytest.approx(5.0)
+        assert spec.age_to_data(100.0) == pytest.approx(10.0)
+
+    def test_non_linear_callable_rejected(self):
+        """A-003：非线性 callable 无法被线性宿主映射表达，必须显式拒绝。"""
+        artist = _FakeTreeArtist({"n1": (0.0, 0.0), "n2": (5.0, 1.0)})
+        with pytest.raises(geophylo.CoordinateError, match="linear"):
+            spec_from_iplotx(
+                artist,
+                time_axis="x",
+                age_conversion=lambda bl: bl * 2.0 + 1.0,
+                root_age=100.0,
+            )
+
 
 class TestRadialRejection:
     """radial 布局拒绝的依赖无关契约（规范 4.8/6.2）。

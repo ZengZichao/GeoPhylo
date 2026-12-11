@@ -281,15 +281,27 @@ class TestArtifactCheckerLogic:
         dist = self._make_dist(tmp_path, wheel_members=wheel, sdist_members=sdist)
         assert check.collect_problems(dist) == []
 
-    @pytest.mark.parametrize("needle", ["licenses/LICENSE", "licenses/NOTICE", "CC-BY-4.0.txt"])
-    def test_missing_license_text_fails_wheel_check(self, tmp_path: Path, needle: str) -> None:
-        """负向控制：任一份许可文本缺席都必须变红（门槛不能只靠 NOTICE 满足）。"""
+    @pytest.mark.parametrize(
+        "member",
+        [
+            "geophylo-0.0.0.dist-info/licenses/LICENSE",
+            "geophylo-0.0.0.dist-info/licenses/NOTICE",
+            "geophylo-0.0.0.dist-info/licenses/LICENSES/CC-BY-4.0.txt",
+        ],
+    )
+    def test_missing_license_text_fails_wheel_check(self, tmp_path: Path, member: str) -> None:
+        """负向控制：任一份许可文本缺席都必须变红（门槛不能只靠 NOTICE 满足）。
+
+        负例只删除**一个精确成员**（A-023）：按子串删除会连 LICENSES/ 目录里的
+        CC-BY 文件一起删掉，测不出「只缺 MIT 正文」的情形。
+        """
         check = _load_check_wheel()
         wheel, sdist = self._complete_members()
-        wheel = {name for name in wheel if needle not in name}
+        assert member in wheel, f"负例前提不成立：合成 wheel 不含 {member}"
+        wheel = {name for name in wheel if name != member}
         dist = self._make_dist(tmp_path, wheel_members=wheel, sdist_members=sdist)
         problems = check.collect_problems(dist)
-        wanted = needle.split("/")[-1]
+        wanted = member.rsplit("/", 1)[-1]
         assert any("wheel" in problem and wanted in problem for problem in problems), problems
 
     def test_missing_sdist_selftest_material_fails(self, tmp_path: Path) -> None:
@@ -300,6 +312,26 @@ class TestArtifactCheckerLogic:
         dist = self._make_dist(tmp_path, wheel_members=wheel, sdist_members=sdist)
         problems = check.collect_problems(dist)
         assert any("sdist" in problem and "conftest" in problem for problem in problems), problems
+
+    def test_license_substring_decoy_does_not_satisfy_mit(self, tmp_path: Path) -> None:
+        """A-023：名字里含 LICENSE 的其他文件不能替代 MIT 正文。"""
+        check = _load_check_wheel()
+        wheel, sdist = self._complete_members()
+        wheel = {name for name in wheel if not name.endswith("/LICENSE")}
+        wheel.add("geophylo-0.0.0.dist-info/licenses/THIRD-PARTY-LICENSE.txt")
+        dist = self._make_dist(tmp_path, wheel_members=wheel, sdist_members=sdist)
+        problems = check.collect_problems(dist)
+        assert any("wheel" in problem and "LICENSE" in problem for problem in problems), problems
+
+    def test_all_artifacts_and_versions_are_checked(self, tmp_path: Path) -> None:
+        """A-023：目录里的每个工件都要检查，且版本必须唯一。"""
+        check = _load_check_wheel()
+        wheel, sdist = self._complete_members()
+        dist = self._make_dist(tmp_path, wheel_members=wheel, sdist_members=sdist)
+        with zipfile.ZipFile(dist / "geophylo-9.9.9-py3-none-any.whl", "w") as zf:
+            zf.writestr("geophylo/__init__.py", "x")
+        problems = check.collect_problems(dist)
+        assert any("多个版本" in problem for problem in problems), problems
 
     def test_checker_and_manifest_agree(self) -> None:
         """check_wheel 的必装清单必须被 MANIFEST.in 覆盖，否则两边各自漂移。"""
@@ -781,7 +813,10 @@ def _assert_rendered_figure(output: Path, *, min_colors: int = 8) -> None:
     if array.dtype.kind == "f":
         array = array * 255.0
     height, width = array.shape[:2]
-    assert (width, height) >= (400, 240), f"{output.name} 尺寸退化：{width}x{height}"
+    # 逐维比较，不用元组字典序：`(width, height) >= (400, 240)` 在
+    # width=1000、height=200 时也会判真（A-021）。
+    assert width >= 400, f"{output.name} 宽度退化：{width} < 400"
+    assert height >= 240, f"{output.name} 高度退化：{height} < 240"
     rgb = array[..., :3]
     opaque = array[..., 3] > 128 if array.shape[-1] == 4 else None
     ink = rgb if opaque is None else rgb[opaque]

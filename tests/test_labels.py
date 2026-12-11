@@ -547,3 +547,44 @@ class TestTrackRegisterAndTruncation:
             apply_label_degradation(
                 items, measure=self._measure, abbreviate=True, track_register="per_track"
             )
+
+
+class TestRotatedBoxProjection:
+    """A-008：任意旋转角的包围盒必须按投影公式求值，而不是只互换宽高。"""
+
+    def test_45_degree_box_matches_projection(self):
+        from geophylo.render.labels import _oriented_box, _screen_box
+
+        width, height = 100.0, 10.0
+        expected = (width + height) / 2**0.5  # 77.78 px
+        screen = _screen_box(45.0, (width, height))
+        assert screen[0] == pytest.approx(expected)
+        assert screen[1] == pytest.approx(expected)
+        assert _oriented_box(45.0, (width, height), 0) == pytest.approx((expected, expected))
+        assert _oriented_box(45.0, (width, height), 1) == pytest.approx((expected, expected))
+
+    def test_right_angles_match_previous_behaviour(self):
+        from geophylo.render.labels import _oriented_box, _screen_box
+
+        assert _screen_box(0.0, (100.0, 10.0)) == (100.0, 10.0)
+        assert _screen_box(90.0, (100.0, 10.0)) == pytest.approx((10.0, 100.0))
+        # 水平轨道：时间维取文本长度；垂直轨道：两维互换。
+        assert _oriented_box(0.0, (100.0, 10.0), 0) == pytest.approx((100.0, 10.0))
+        assert _oriented_box(90.0, (100.0, 10.0), 0) == pytest.approx((10.0, 100.0))
+        assert _oriented_box(0.0, (100.0, 10.0), 1) == pytest.approx((10.0, 100.0))
+
+    def test_rotated_thickness_budget_is_enforced(self):
+        """45° 下 100×10 px 的文字按 77.8 px 厚度计：10 px 高的轨道必须拒绝。"""
+        item = LabelItem(
+            interval=make_interval("Demo", [], 100.0),
+            artist=None,
+            center=(0.0, 0.5),
+            length_px=200.0,
+            thickness_px=10.0,
+            base_rotation=45.0,
+            time_axis_index=0,
+        )
+        from geophylo.render.labels import _oriented_box
+
+        size = (100.0, 10.0)
+        assert _oriented_box(45.0, size, item.time_axis_index)[1] > item.thickness_px

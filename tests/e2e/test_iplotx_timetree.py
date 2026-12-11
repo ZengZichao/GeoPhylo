@@ -69,10 +69,16 @@ class TestIplotxTimetreeE2E:
     def test_radial_layout_rejected(self):
         """Radial layout must be rejected (the linear pipeline does not support it)."""
 
-        t = ete4.Tree(NEWICK)
-        fig, ax = plt.subplots(figsize=(10, 6))
-        ipx.tree(t, layout="horizontal", ax=ax, show=False)
-        # We can't easily create a radial layout without polar axes,
-        # but the spec_from_iplotx function checks for it.
-        # This test is a no-op if we can't construct a radial artist.
-        plt.close(fig)
+        class _RadialArtist:
+            """最小 TreeArtist 桩：暴露适配器用于拒绝的元数据。"""
+
+            axes = None
+            _ipx_internal_data = {"layout_coordinate_system": "polar"}
+
+            def get_layout(self):  # pragma: no cover - 拒绝发生在读取布局之前
+                raise AssertionError("拒绝分支不应读取布局")
+
+        from geophylo.exceptions import AxesTypeError
+
+        with pytest.raises(AxesTypeError, match="radial"):
+            spec_from_iplotx(_RadialArtist(), time_axis="x", age_conversion=1.0, root_age=ROOT_AGE)

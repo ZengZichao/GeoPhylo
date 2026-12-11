@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-GeoPhylo is pre-1.0 (`0.2.1`). Only the latest released tag receives security
+GeoPhylo is pre-1.0 (`0.2.2`). Only the latest released tag receives security
 fixes; older tags are not patched.
 
 | Version | Supported |

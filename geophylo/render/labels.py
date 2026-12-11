@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -127,6 +128,9 @@ class LabelItem:
     length_px: float  # 时间维可用像素长度（区间在窗口内的宽度）
     thickness_px: float  # 带厚方向可用像素
     base_rotation: float  # 标签自然朝向角（含 rotation 偏移），仅用于判断是否处于该朝向
+    clipped_older: float = 0.0  # 裁剪到窗口后的老端年龄（Ma），用于刷新像素预算
+    clipped_younger: float = 0.0  # 裁剪到窗口后的新端年龄（Ma）
+    band_span_frac: float = 0.0  # 该标签所属条带占轨道厚度维的比例（/ thickness_ratio 前）
     time_axis_index: int = 0  # 时间维在显示坐标中的下标，由 spec.time_axis 决定
     text: str = ""
     rotation: float = 0.0
@@ -149,27 +153,29 @@ def _screen_box(rotation: float, size: tuple[float, float]) -> tuple[float, floa
     ``size`` 一律是**未旋转**的 ``(文本长度, 行高)``：``measure()`` 在测量前会把
     artist 的旋转角归零（见 ``linear.py`` 的 ``measure`` 闭包），
     ``estimate_text_size()`` 同样不随旋转变化。
+
+    旋转任意角度的矩形，其轴对齐包围盒按投影公式求值（A-008）：宽 ``w``、
+    高 ``h`` 的矩形旋转 θ 后，屏幕尺寸为 ``(w|cosθ| + h|sinθ|,
+    w|sinθ| + h|cosθ|)``。此前只对 90° 的整数倍互换宽高，45° 等公开参数
+    接受的角度会低估包围盒（100×10 px 在 45° 下约为 77.8×77.8 px）。
     """
     width, height = size
-    if rotation % 180.0 == 0.0:
-        return (width, height)
-    return (height, width)
+    theta = math.radians(rotation % 360.0)
+    cos_t, sin_t = abs(math.cos(theta)), abs(math.sin(theta))
+    return (width * cos_t + height * sin_t, width * sin_t + height * cos_t)
 
 
 def _oriented_box(
-    rotation: float, size: tuple[float, float], base_rotation: float
+    rotation: float, size: tuple[float, float], time_axis_index: int
 ) -> tuple[float, float]:
     """给定候选旋转角下标签包围盒的 ``(时间维尺寸, 厚度维尺寸)``。
 
-    配对取决于候选角**相对轨道朝向**是否平行，而非候选角本身：文本沿时间轴铺开时
-    时间维取文本长度、厚度维取行高；垂直于时间轴时两维互换。水平轨道
-    （``base_rotation=0``）下本式退化为旧的 ``rotation in (0, 180)`` 判定，
-    行为不变；垂直轨道（``base_rotation=90``）下两维不再被转置。
+    时间维由 ``spec.time_axis`` 决定（``time_axis_index`` 0 = x、1 = y），
+    候选角只通过投影公式影响各维尺寸；不再假设候选角与基准角相差 90° 的
+    整数倍。
     """
-    width, height = size
-    if rotation % 180.0 == base_rotation % 180.0:
-        return (width, height)
-    return (height, width)
+    screen_x, screen_y = _screen_box(rotation, size)
+    return (screen_x, screen_y) if time_axis_index == 0 else (screen_y, screen_x)
 
 
 def time_axis_index_for(time_axis: str) -> int:
@@ -317,8 +323,9 @@ def _select_candidate(
     """
     for index, (text, rot) in enumerate(candidates):
         size = _measure_at_rotation(item, text, rot, measure)
-        # 用候选角而非恢复后的角度；时间/厚度配对相对轨道朝向求值，屏幕尺寸供碰撞比较。
-        box = _oriented_box(rot, size, item.base_rotation)
+        # 用候选角而非恢复后的角度；时间/厚度配对由 spec.time_axis 决定，屏幕尺寸按
+        # 任意角的投影公式求值（A-008），供碰撞比较。
+        box = _oriented_box(rot, size, item.time_axis_index)
         screen = _screen_box(rot, size)
         if box[1] > item.thickness_px:
             continue  # 厚度维是硬约束：标签不得越过相邻轨道边界

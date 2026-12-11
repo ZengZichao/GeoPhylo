@@ -301,3 +301,113 @@ class TestDiagnostics:
         assert result.labels_hidden == len(items) - len(visible)
         assert result.labels_shortened is (result.labels_shortened_n > 0)
         assert result.labels_rotated is (result.labels_rotated_n > 0)
+
+
+class TestVisibleAgeDomain:
+    """A-004：标签与刻度只属于「声明窗口 ∩ 宿主可见域」内的年代。"""
+
+    @staticmethod
+    def _numeric_ages(result):
+        ages = []
+        for artist in result.artists:
+            if type(artist).__name__ != "Text":
+                continue
+            text = artist.get_text()
+            try:
+                ages.append(float(text))
+            except ValueError:
+                continue
+        return ages
+
+    def test_offscreen_intervals_produce_no_labels_or_ticks(self):
+        fig, ax = plt.subplots(figsize=(10, 5))
+        ax.plot([100, 0], [1, 2])
+        ax.set_xlim(100, 0)  # 宿主只显示 0–100 Ma
+        spec = CoordinateSpec.absolute(time_axis="x", age_range=(0.0, 541.0))
+        result = add_geo_axis(
+            ax, spec=spec, position="bottom", ranks=["Period"], tick_style="boundaries"
+        )
+        fig.canvas.draw()
+        result.finalize()
+        names = {item.interval.name for item in result._label_items}
+        assert "Cambrian" not in names, "完全位于视野外的区间不得产生标签候选"
+        assert "Cretaceous" in names, "与可见域相交的区间必须保留"
+        assert all(age <= 100.0 + 1e-9 for age in self._numeric_ages(result)), (
+            "视野外的边界不得被夹成可见刻度"
+        )
+        track = result.geo_ax.get_window_extent()
+        for item in result._label_items:
+            if item.visible:
+                x = result.geo_ax.transData.transform(item.final_center)[0]
+                assert track.x0 - 0.5 <= x <= track.x1 + 0.5, (
+                    f"标签 {item.text!r} 被夹出轨道：{x} vs [{track.x0}, {track.x1}]"
+                )
+        plt.close(fig)
+
+    def test_zoom_out_rebuilds_labels_for_newly_visible_intervals(self):
+        fig, ax = plt.subplots(figsize=(10, 5))
+        ax.plot([100, 0], [1, 2])
+        ax.set_xlim(100, 0)
+        spec = CoordinateSpec.absolute(time_axis="x", age_range=(0.0, 541.0))
+        result = add_geo_axis(ax, spec=spec, position="bottom", ranks=["Period"])
+        ax.set_xlim(541, 0)
+        result.sync()
+        names = {item.interval.name for item in result._label_items}
+        assert "Cambrian" in names, "缩放后 sync() 必须为新可见区间重建标签"
+        cambrian = next(item for item in result._label_items if item.interval.name == "Cambrian")
+        assert cambrian.visible, "Cambrian 标签必须在缩放后可见"
+        plt.close(fig)
+
+
+class TestArbitraryRotation:
+    """A-008：非直角旋转按投影包围盒受厚度约束。"""
+
+    def test_45_degree_labels_on_vertical_track_stay_inside_their_band(self):
+        from geophylo.render.labels import _oriented_box
+
+        fig, ax = plt.subplots(figsize=(8, 10))
+        ax.plot([1, 2], [300, 0])
+        ax.set_ylim(300, 0)
+        spec = CoordinateSpec.absolute(time_axis="y", age_range=(0.0, 300.0))
+        result = add_geo_axis(ax, spec=spec, position="left", ranks=["Period"], rotation=45.0)
+        fig.canvas.draw()
+        result.finalize()
+        checked = 0
+        for item in result._label_items:
+            if not item.visible:
+                continue
+            checked += 1
+            box = _oriented_box(item.rotation, item.size, item.time_axis_index)
+            assert box[1] <= item.thickness_px + 1e-9, (
+                item.text,
+                box,
+                item.thickness_px,
+            )
+        assert checked, "没有任何可见标签，测试前提不成立"
+        plt.close(fig)
+
+
+class TestVisibleAgeDomainVertical:
+    """A-004：垂直轨道同样只生成可见域内的标签与刻度。"""
+
+    def test_vertical_axis_offscreen_intervals_excluded(self):
+        fig, ax = plt.subplots(figsize=(5, 10))
+        ax.plot([1, 2], [100, 0])
+        ax.set_ylim(100, 0)
+        spec = CoordinateSpec.absolute(time_axis="y", age_range=(0.0, 541.0))
+        result = add_geo_axis(
+            ax, spec=spec, position="left", ranks=["Period"], tick_style="boundaries"
+        )
+        fig.canvas.draw()
+        result.finalize()
+        names = {item.interval.name for item in result._label_items}
+        assert "Cambrian" not in names
+        for artist in result.artists:
+            if type(artist).__name__ != "Text":
+                continue
+            try:
+                age = float(artist.get_text())
+            except ValueError:
+                continue
+            assert age <= 100.0 + 1e-9, age
+        plt.close(fig)

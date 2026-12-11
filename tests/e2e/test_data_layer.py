@@ -126,10 +126,19 @@ class TestTimescaleDataE2E:
 
     def test_find_by_age_boundary_belongs_to_younger(self):
         ts = Timescale()
-        # 201.3 Ma = Jurassic/Cretaceous boundary → belongs to Cretaceous (younger)
-        result = ts.find_by_age(201.3, rank="Period")
-        # The boundary should belong to the younger interval
-        assert result.younger_ma <= 201.3 + 1e-9
+        # 界线年龄从快照读取：Jurassic 的年轻端 = Cretaceous/Paleogene 之上那条
+        # 侏罗纪/白垩纪界线（基线为 201.4 Ma，而不是手写的 201.3）。
+        jurassic = ts.find_by_name("Jurassic", rank="Period")
+        boundary = jurassic.younger_ma
+        result = ts.find_by_age(boundary, rank="Period")
+        # 边界值归属于以其为 older_ma 的较年轻区间。
+        assert result.name == "Cretaceous"
+        assert result.older_ma == pytest.approx(boundary, abs=1e-9)
+        # 界线两侧各取一个容差外的年龄，确认归属不被吸附容差搞反。
+        younger = ts.find_by_age(boundary - 1e-6, rank="Period")
+        older = ts.find_by_age(boundary + 1e-6, rank="Period")
+        assert younger.name == "Cretaceous"
+        assert older.name == "Jurassic"
 
     def test_find_by_age_zero(self):
         ts = Timescale()

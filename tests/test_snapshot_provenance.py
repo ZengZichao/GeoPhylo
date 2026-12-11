@@ -159,7 +159,8 @@ class TestDiffArtifactMatchesData:
             assert header["source_sha256"] == snapshot["source"]["source_sha256"]
             assert header["snapshot_revision"] == 1
         assert shipped_diff["generator"]["name"] == "geophylo-snapshot-diff"
-        assert shipped_diff["schema_version"] == 1
+        assert shipped_diff["schema_version"] == make_diff.SCHEMA_VERSION
+        assert "boundary_metadata_changes" in shipped_diff
 
     def test_diff_reports_qualifier_changes(self, make_diff, pair):
         """数据政策要求 diff 覆盖 ``~`` 标记——这里证明它确实做得到。
@@ -218,6 +219,46 @@ class TestDiffArtifactMatchesData:
         mutated = json.loads(json.dumps(pair[1]))
         mutated["intervals"][0]["older_boundary"]["age_ma"] = None
         with pytest.raises(make_diff.DiffError, match="不是数值"):
+            make_diff.build_diff(base, _rehashed(mutated))
+
+    def test_diff_accepts_metadata_only_boundary_update(self, make_diff, pair):
+        """A-014：不伴随年龄迁移的边界元数据修订是合法更新，独立成组。"""
+        base = json.loads(json.dumps(pair[1]))
+        mutated = json.loads(json.dumps(pair[1]))
+        touched = 0
+        for record in mutated["intervals"]:
+            for side in ("older_boundary", "younger_boundary"):
+                boundary = record[side]
+                if boundary["age_ma"] == 66.0:
+                    boundary["uncertainty_ma"] = (
+                        0.3 if boundary["uncertainty_ma"] is None else boundary["uncertainty_ma"]
+                    )
+                    touched += 1
+        assert touched >= 2, "前提：66 Ma 是被多条记录共享的边界"
+        diff = make_diff.build_diff(base, _rehashed(mutated))
+        assert diff["summary"]["boundary_age_changes"] == 0
+        assert diff["summary"]["boundary_metadata_changes"] == 1
+        group = diff["boundary_metadata_changes"][0]
+        assert group["age_ma"] == 66.0
+        assert {"path": "uncertainty_ma", "from": None, "to": 0.3} in group["fields"]
+        assert group["affected_record_count"] == len(group["affected_record_ids"]) >= 2
+
+    def test_diff_rejects_conflicting_metadata_transitions(self, make_diff, pair):
+        """同一边界的同一子字段出现两种迁移写法时仍然必须报错。"""
+        base = json.loads(json.dumps(pair[1]))
+        mutated = json.loads(json.dumps(pair[1]))
+        owners = [
+            (record, side)
+            for record in mutated["intervals"]
+            for side in ("older_boundary", "younger_boundary")
+            if record[side]["age_ma"] == 66.0 and record[side]["uncertainty_ma"] is None
+        ]
+        assert len(owners) >= 2
+        first_record, first_side = owners[0]
+        second_record, second_side = owners[1]
+        first_record[first_side]["uncertainty_ma"] = 0.1
+        second_record[second_side]["uncertainty_ma"] = 0.2
+        with pytest.raises(make_diff.DiffError, match="不一致的元数据变化"):
             make_diff.build_diff(base, _rehashed(mutated))
 
 
@@ -373,6 +414,7 @@ class TestVersionsIndexProvenance:
         assert "SHA-256 不符" in str(excinfo.value)
 
     def test_rebuild_fails_when_snapshots_disagree_on_the_input(self, build_snapshot, tmp_path):
+        """同一输入被一个版本声明为不同哈希时，逐版本核验必须拒绝（A-013）。"""
         staging = tmp_path / "snapshots"
         staging.mkdir()
         for name in ("ics_chart-2024-12.json", "ics_chart-2026-06.json"):
@@ -383,7 +425,94 @@ class TestVersionsIndexProvenance:
         _write(staging / "ics_chart-2024-12.json", derived)
         with pytest.raises(SystemExit) as excinfo:
             build_snapshot.rebuild_index(staging, baseline="2026/06")
-        assert "不同的哈希" in str(excinfo.value)
+        assert "SHA-256 不符" in str(excinfo.value)
+
+    def test_two_independent_inputs_can_coexist(self, build_snapshot, tmp_path):
+        """A-013：两个版本来自不同 TTL 时索引仍应重建成功并记录各自来源。"""
+        root = tmp_path
+        (root / "source").mkdir()
+        source_a = root / "source" / "chart-a.ttl"
+        source_b = root / "source" / "chart-b.ttl"
+        source_a.write_text("a", encoding="utf-8")
+        source_b.write_text("b", encoding="utf-8")
+        staging = root / "snapshots"
+        staging.mkdir()
+
+        def make(version: str, pinned_file: Path, filename: str) -> None:
+            payload = [
+                {
+                    "id": f"ics:period:demo-{version.replace('/', '-')}",
+                    "source_iri": "http://example.org/demo",
+                    "name": "Demo",
+                    "label": "Demo",
+                    "aliases": [],
+                    "rank": "Period",
+                    "rank_class": "geochronologic",
+                    "parent_id": None,
+                    "source_parent_id": None,
+                    "status": "ratified",
+                    "color": "#123456",
+                    "older_boundary": {
+                        "age_ma": 100.0,
+                        "qualifier": "defined",
+                        "uncertainty_ma": None,
+                        "definition": "gssp",
+                        "source_iri": None,
+                    },
+                    "younger_boundary": {
+                        "age_ma": 0.0,
+                        "qualifier": "present",
+                        "uncertainty_ma": None,
+                        "definition": "present",
+                        "source_iri": None,
+                    },
+                }
+            ]
+            snapshot = {
+                "schema_version": 1,
+                "chart_version": version,
+                "snapshot_revision": 1,
+                "generator": {"name": "geophylo-snapshot", "version": "test"},
+                "source": {
+                    "kind": "ics-rdf",
+                    "url": "https://example.org/chart.ttl",
+                    "commit": "0" * 40,
+                    "tag": f"v{version.replace('/', '-')}",
+                    "source_sha256": "0" * 64,
+                    "vendored_copy": str(pinned_file.relative_to(root)),
+                },
+                "license": {"spdx": "CC-BY-4.0", "file": "LICENSES/CC-BY-4.0.txt"},
+                "derivation": {
+                    "pinned_input": {
+                        "file": str(pinned_file.relative_to(root)),
+                        "sha256": __import__("hashlib")
+                        .sha256(pinned_file.read_bytes())
+                        .hexdigest(),
+                    }
+                },
+                "intervals": payload,
+            }
+            snapshot["hash"] = {
+                "scope": "test",
+                "algorithm": "sha256",
+                "payload_sha256": __import__("hashlib")
+                .sha256(build_snapshot.canonical_payload(payload))
+                .hexdigest(),
+            }
+            snapshot["hash"]["provenance_sha256"] = build_snapshot.provenance_digest(snapshot)
+            _write(staging / filename, snapshot)
+
+        make("2024/12", source_a, "ics_chart-2024-12.json")
+        make("2026/06", source_b, "ics_chart-2026-06.json")
+        build_snapshot.rebuild_index(staging, baseline="2026/06", root=root)
+        index = json.loads((staging / "versions.json").read_text(encoding="utf-8"))
+        assert index["versions"]["2024/12"]["pinned_input"]["file"] == "source/chart-a.ttl"
+        assert index["versions"]["2026/06"]["pinned_input"]["file"] == "source/chart-b.ttl"
+        assert {entry["file"] for entry in index["pinned_inputs"]} == {
+            "source/chart-a.ttl",
+            "source/chart-b.ttl",
+        }
+        assert "pinned_input" not in index  # 多来源时不写单一来源字段
 
     def test_derived_snapshot_declares_its_parent(self):
         index = json.loads((SNAPSHOT_DIR / "versions.json").read_text(encoding="utf-8"))

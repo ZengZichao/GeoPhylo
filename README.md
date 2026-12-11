@@ -140,8 +140,10 @@ list(ts.iter_intervals(ranks=["Epoch"], min_age=0, max_age=66))
 
 See [examples/circular_tree.py](examples/circular_tree.py). The tree is drawn
 by the user, and the tree and `add_geo_ring()` must share the same
-`RadialSpec` instance, so that the age at a given radius on the ring and the
-age at the same radius on the tree agree by construction.
+`RadialSpec` instance. With the tree's full radius range (`band=(0.0, 1.0)`)
+this makes the age at a given radius on the ring and on the tree agree by
+construction; a narrow band (e.g. the default `(0.9, 1.0)`) instead draws an
+independently rescaled ring legend, not a same-age overlay.
 
 ## Data provenance and licensing
 
@@ -207,8 +209,9 @@ concept DOI `10.5281/zenodo.23060662`, version DOI
 `10.5281/zenodo.23060663` for v0.1.0; releases from v0.1.1 onward are
 archived by the Zenodo GitHub integration under concept DOI
 `10.5281/zenodo.23093968`, version DOI `10.5281/zenodo.23093969` for
-v0.1.1 and the version DOI for the current release v0.2.1 is
-`10.5281/zenodo.23689216`) and, as required by the CC BY 4.0 license, cite the
+v0.1.1 and `10.5281/zenodo.23689216` for v0.2.1; v0.2.2 is tagged and
+deposited through the same integration, with the DOI recorded in the release
+notes for that tag) and, as required by the CC BY 4.0 license, cite the
 International Chronostratigraphic Chart separately (see [NOTICE](NOTICE) for
 the required attribution).
 

@@ -1,16 +1,18 @@
 """``GeoAxisResult`` 生命周期与宿主 Axes 状态快照（规范 4.5/5.1）。
 
-key 注册表以宿主 Axes 对象为键的弱引用映射，作用域限定于单个宿主 Axes，
-避免 Axes 回收后注册表泄漏。注册表不保证线程安全：并发绘制由调用方串行化。
+key 注册表的状态直接挂在宿主 Axes 对象上（A-009）：全局表→result→host_ax
+的强引用链会让 WeakKeyDictionary 的弱键永远无法回收。把所有权交给宿主后，
+Axes 与其轨道状态是同一个可回收的引用环，关闭图窗并丢弃外部引用即可由 GC
+回收。注册表不保证线程安全：并发绘制由调用方串行化。
 """
 
 from __future__ import annotations
 
 import math
-import weakref
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any
 
+import matplotlib.colors
 import matplotlib.transforms as mtransforms
 
 from .._i18n import msg
@@ -81,6 +83,25 @@ def _require_color_str(name: str, value: Any) -> None:
         )
 
 
+def _require_color(name: str, value: Any, *, allow_auto: bool = False) -> None:
+    """字符串且必须是 Matplotlib 能解析的颜色（或显式的 ``"auto"``）。
+
+    仅检查类型不够：非法颜色字符串会在 Artist 创建阶段以原始 ``ValueError``
+    冒泡，且发生在旧 Artist 已被清理之后（A-006）。这里在提交参数前就把
+    它变成公共异常。
+    """
+    _require_color_str(name, value)
+    if allow_auto and value == "auto":
+        return
+    if not matplotlib.colors.is_color_like(value):
+        raise CoordinateError(
+            msg(
+                f"{name}={value!r} is not a valid Matplotlib colour",
+                f"{name}={value!r} 不是 Matplotlib 能解析的颜色",
+            )
+        )
+
+
 def _require_skip_names(name: str, value: Any) -> tuple[str, ...]:
     if isinstance(value, str) or not isinstance(value, Sequence):
         raise CoordinateError(
@@ -131,9 +152,9 @@ def validate_render_params(merged: dict[str, Any]) -> None:
         if name in merged:
             require_bool(name, merged[name])
     if "label_color" in merged:
-        _require_color_str("label_color", merged["label_color"])
+        _require_color("label_color", merged["label_color"], allow_auto=True)
     if "border_color" in merged:
-        _require_color_str("border_color", merged["border_color"])
+        _require_color("border_color", merged["border_color"])
     if "skip" in merged:
         _require_skip_names("skip", merged["skip"])
     if "tick_format" in merged:
@@ -233,6 +254,9 @@ class GeoAxisResult:
 
     ADR-3 记录见 ``docs/adr/ADR-3-result-object-not-axes.md``。
     """
+
+    #: 子类在 ``__init__`` 中赋值；重复创建时用于比较不可变的数据源语义。
+    _timescale: Any
 
     def __init__(
         self,
@@ -353,7 +377,10 @@ class GeoAxisResult:
         merged.update(kwargs)
         if "ranks" in merged:
             merged["ranks"] = normalize_ranks(merged["ranks"])
-        require_age_window(
+        # ``require_age_window`` 会把 None 规范化成 spec 的端点；丢弃返回值会让
+        # ``update(min_age=None)`` 通过预检后把 None 提交进参数，直到重建时才以
+        # ``float(None)`` 失败（A-006）。这里保存规范化结果。
+        merged["min_age"], merged["max_age"] = require_age_window(
             merged["min_age"],
             merged["max_age"],
             spec_min=self.spec.age_range[0],
@@ -371,8 +398,16 @@ class GeoAxisResult:
                 )
         validate_render_params(merged)
         self._precheck_update(merged)  # 几何预检失败时抛异常，不提交、不重建
+        previous = self.params
         self.params = merged
-        self._rebuild()  # 重建时已重跑粗略布局并刷新布局诊断字段
+        try:
+            self._rebuild()  # 重建时已重跑粗略布局并刷新布局诊断字段
+        except Exception:
+            # 重建仍可能因外部因素失败（例如调用方提供的 tick_format 抛错）。
+            # 回滚到原参数并重建旧状态，保证失败更新不留下半绘制的轨道（A-006）。
+            self.params = previous
+            self._rebuild()
+            raise
         return self
 
     def _forbidden_update_params(self) -> tuple[str, ...]:
@@ -448,20 +483,27 @@ class GeoAxisResult:
 
 
 # --------------------------------------------------------------------------
-# key 注册表（以宿主 Axes 为键的弱引用映射）
+# key 注册表（状态归宿主 Axes 所有；A-009）
 # --------------------------------------------------------------------------
 
-_registry: weakref.WeakKeyDictionary[Axes, dict[str, GeoAxisResult]] = weakref.WeakKeyDictionary()
-# 匿名轨道（key=None）按宿主 Axes 分组存储，remove_all 同时清理两者。
-_anonymous: weakref.WeakKeyDictionary[Axes, list[GeoAxisResult]] = weakref.WeakKeyDictionary()
+_REGISTRY_ATTR = "_geophylo_registry"
+_ANONYMOUS_ATTR = "_geophylo_anonymous"
 
 
 def _axes_table(ax: Axes) -> dict[str, GeoAxisResult]:
-    return _registry.setdefault(ax, {})
+    table = ax.__dict__.get(_REGISTRY_ATTR)
+    if table is None:
+        table = {}
+        ax.__dict__[_REGISTRY_ATTR] = table
+    return table
 
 
 def _anonymous_list(ax: Axes) -> list[GeoAxisResult]:
-    return _anonymous.setdefault(ax, [])
+    anon = ax.__dict__.get(_ANONYMOUS_ATTR)
+    if anon is None:
+        anon = []
+        ax.__dict__[_ANONYMOUS_ATTR] = anon
+    return anon
 
 
 def lookup_track(ax: Axes, key: str) -> GeoAxisResult | None:
@@ -477,11 +519,11 @@ def register_track(result: GeoAxisResult) -> None:
 
 def release_track(result: GeoAxisResult) -> None:
     if result.key is not None:
-        table = _registry.get(result.host_ax)
+        table = result.host_ax.__dict__.get(_REGISTRY_ATTR)
         if table is not None and table.get(result.key) is result:
             del table[result.key]
     else:
-        anon = _anonymous.get(result.host_ax)
+        anon = result.host_ax.__dict__.get(_ANONYMOUS_ATTR)
         if anon is not None:
             try:
                 anon.remove(result)
@@ -491,12 +533,13 @@ def release_track(result: GeoAxisResult) -> None:
 
 def remove_all(ax: Axes) -> int:
     """清除宿主 Axes 上的全部轨道（含匿名轨道），返回移除数量。"""
-    table = _registry.get(ax, {})
+    table = ax.__dict__.get(_REGISTRY_ATTR, {})
     results = list(table.values())
-    results.extend(_anonymous.get(ax, []))
+    results.extend(ax.__dict__.get(_ANONYMOUS_ATTR, []))
     for result in results:
         result.remove()
     table.clear()
-    if ax in _anonymous:
-        _anonymous[ax].clear()
+    anon = ax.__dict__.get(_ANONYMOUS_ATTR)
+    if anon is not None:
+        anon.clear()
     return len(results)

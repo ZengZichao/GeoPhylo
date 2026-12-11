@@ -5,6 +5,11 @@
 horizontal 布局的 x 同样是根距离）。它不接受 ``Axes``，因为 ``Axes`` 里没有
 树的坐标信息。radial 布局被明确拒绝（4.8/6.2）。
 
+宿主坐标的三种成分都进入返回的契约（A-003）：比例 ``data_per_ma = 1 /
+age_conversion``、原点 ``data_origin = 根节点的时间维坐标``、方向（纵向布局根
+在最大端时 ``data_per_ma`` 为负）。只接受能被该线性映射表达的换算；非线性
+callable 被显式拒绝。
+
 布局读取按 iplotx 1.8 的公开结构实现（``get_layout()`` 返回 pandas
 ``DataFrame``，列为 ``_ipx_layout_0/1``、索引为节点），同时保留对旧版
 ``{节点: (x, y)}`` 字典布局的兼容。根距离基线优先取自树根节点的坐标
@@ -25,7 +30,7 @@ from ..exceptions import AxesTypeError, CoordinateError
 from ..validation import (
     require_linear_numeric_axes,
     require_time_axis,
-    resolve_age_conversion,
+    resolve_age_conversion_scale,
 )
 
 __all__ = ["spec_from_iplotx"]
@@ -70,7 +75,8 @@ def spec_from_iplotx(
                 f"root_age 必须是非负有限数值，得到 {root_age!r}",
             )
         )
-    convert = resolve_age_conversion(age_conversion)  # 与 Bio 侧共用同一份解析
+    # 与 Bio 侧共用同一份解析与线性性探测。
+    convert, data_per_ma_magnitude = resolve_age_conversion_scale(age_conversion)
 
     _reject_radial(artist)
 
@@ -120,8 +126,26 @@ def spec_from_iplotx(
 
     time_values = [pos[0] if time_axis == "x" else pos[1] for pos in positions.values()]
     root_time = _root_time(artist, positions, time_axis, fallback=min(time_values))
+    # 布局的方向：所有节点应位于根的同一侧。纵向布局的根在最大端，
+    # 此时 data_per_ma 取负号，宿主映射才是 data = root_time - 根距离。
+    deltas = [float(value) - root_time for value in time_values]
+    tolerance = 1e-9 * max(1.0, max(abs(delta) for delta in deltas))
+    positive = [delta for delta in deltas if delta > tolerance]
+    negative = [delta for delta in deltas if delta < -tolerance]
+    if positive and negative:
+        raise CoordinateError(
+            msg(
+                "the iplotx layout places nodes on both sides of the root along the time axis; "
+                "a root-distance contract can only express a layout where every node lies on "
+                "one side of the root",
+                "iplotx 布局在时间维上把节点放在根的两侧；根距离契约只能表达所有节点位于"
+                "根同一侧的布局",
+            )
+        )
+    direction = -1.0 if negative else 1.0
     # age_conversion 必须作用在布局的根距离上（branch length 单位 → Ma）：
-    # 省略换算会让 age_range 随单位缩放静默错位。
+    # 省略换算会让 age_range 随单位缩放静默错位。换算比例与方向同时进入返回
+    # 的契约，否则条带与树的宿主坐标不一致（A-003）。
     ma_distances: list[float] = []
     for value in time_values:
         distance = abs(float(value) - root_time)
@@ -149,7 +173,11 @@ def spec_from_iplotx(
             )
         )
     return CoordinateSpec.root_distance(
-        time_axis=time_axis, age_range=(min_age, root), root_age=root
+        time_axis=time_axis,
+        age_range=(min_age, root),
+        root_age=root,
+        data_per_ma=direction * data_per_ma_magnitude,
+        data_origin=root_time,
     )
 
 

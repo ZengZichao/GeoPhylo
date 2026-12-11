@@ -260,3 +260,148 @@ class TestSyncThicknessReallocation:
         add_geo_axis(ax, spec=make_spec(), ranks=["Epoch", "Age"], key="k")
         ax.figure.set_size_inches(0.5, 0.3)
         ax.figure.canvas.draw()  # draw_event 中的 sync 不得中断渲染
+
+
+class TestSameKeySemantics:
+    """A-005：Timescale 与 spec/position 同属不可变语义。"""
+
+    def test_different_timescale_rejected(self, inverted_fig_ax):
+        import warnings
+
+        from geophylo import Timescale
+
+        _fig, ax = inverted_fig_ax
+        add_geo_axis(ax, spec=make_spec(), key="k")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            other = Timescale(version="2024/12")
+        with pytest.raises(CoordinateError, match="Timescale"):
+            add_geo_axis(ax, spec=make_spec(), key="k", timescale=other)
+
+
+class TestUpdateAtomicity:
+    """A-006：失败更新必须回滚参数与 Artist；失败创建不得留下孤儿 inset/回调。"""
+
+    def test_update_min_age_none_is_normalised(self, inverted_fig_ax):
+        _fig, ax = inverted_fig_ax
+        result = add_geo_axis(ax, spec=make_spec(), ranks=["Period"])
+        result.update(min_age=None, max_age=None)
+        assert result.params["min_age"] == pytest.approx(result.spec.age_range[0])
+        assert result.params["max_age"] == pytest.approx(result.spec.age_range[1])
+        assert isinstance(result.params["min_age"], float)
+
+    def test_invalid_colour_string_is_a_public_error_and_preserves_state(self, inverted_fig_ax):
+        _fig, ax = inverted_fig_ax
+        result = add_geo_axis(ax, spec=make_spec(), ranks=["Period"])
+        artists_before = list(result.artists)
+        params_before = dict(result.params)
+        with pytest.raises(CoordinateError, match=r"colour|color"):
+            result.update(label_color="not-a-colour")
+        assert result.artists == artists_before
+        assert result.params == params_before
+
+    def test_rebuild_failure_rolls_back(self, inverted_fig_ax):
+        _fig, ax = inverted_fig_ax
+        result = add_geo_axis(ax, spec=make_spec(), ranks=["Period"], tick_style="boundaries")
+        artists_before = list(result.artists)
+        params_before = dict(result.params)
+
+        def boom(_age):
+            raise RuntimeError("formatter boom")
+
+        with pytest.raises(RuntimeError, match="boom"):
+            result.update(tick_format=boom)
+        assert result.params == params_before
+        # 回滚重建的是同一套状态（对象是新实例），逐项比较规模与类型。
+        assert len(result.artists) == len(artists_before)
+        assert [type(a).__name__ for a in result.artists] == [
+            type(a).__name__ for a in artists_before
+        ]
+
+    def test_failed_creation_leaves_no_inset_axes_or_callback(self):
+        fig, ax = plt.subplots(figsize=(6, 4))
+        ax.plot([0, 541], [1, 2])
+        callbacks_before = len(fig.canvas.callbacks.callbacks.get("draw_event", {}))
+
+        def boom(_age):
+            raise RuntimeError("creation boom")
+
+        with pytest.raises(RuntimeError, match="creation boom"):
+            add_geo_axis(
+                ax,
+                spec=make_spec(),
+                ranks=["Period"],
+                tick_style="boundaries",
+                tick_format=boom,
+                key="k",
+            )
+        assert fig.axes == [ax], "失败创建不得留下孤儿 inset Axes"
+        assert len(fig.canvas.callbacks.callbacks.get("draw_event", {})) == callbacks_before
+        assert lookup_track(ax, "k") is None, "失败创建不得注册轨道"
+        plt.close(fig)
+
+
+class TestThicknessAndBudgetSync:
+    """A-007：thickness 更新必须改真实 inset 几何；resize 后像素预算按当前尺寸重算。"""
+
+    def test_update_thickness_resizes_inset(self, inverted_fig_ax):
+        _fig, ax = inverted_fig_ax
+        result = add_geo_axis(ax, spec=make_spec(), position="bottom", thickness_ratio=0.12)
+        result.update(thickness_ratio=0.24)
+        host = ax.get_position()
+        track = result.geo_ax.get_position()
+        assert track.height / host.height == pytest.approx(0.24, abs=1e-6)
+        assert result._track_thickness == pytest.approx(0.24)
+
+    def test_dpi_change_refreshes_pixel_budgets(self, inverted_fig_ax):
+        fig, ax = inverted_fig_ax
+        result = add_geo_axis(ax, spec=make_spec(), ranks=["Period", "Epoch"])
+        result.relayout(precise=False)
+        before = result._label_items[0].thickness_px
+        fig.set_dpi(200.0)
+        result.sync()
+        result.relayout(precise=False)
+        after = result._label_items[0].thickness_px
+        assert after == pytest.approx(
+            result._label_items[0].band_span_frac * result._thickness_span_px()
+        )
+        assert after > before * 1.6, (before, after)
+
+    def test_resize_refreshes_pixel_budgets(self, inverted_fig_ax):
+        fig, ax = inverted_fig_ax
+        result = add_geo_axis(ax, spec=make_spec(), ranks=["Period", "Epoch"])
+        result.relayout(precise=False)
+        before = [(item.thickness_px, item.length_px) for item in result._label_items]
+        assert before
+        fig.set_size_inches(6.0, 4.0)
+        result.sync()
+        result.relayout(precise=False)
+        for (old_t, old_l), item in zip(before, result._label_items, strict=False):
+            assert item.thickness_px == pytest.approx(
+                item.band_span_frac * result._thickness_span_px()
+            )
+            assert item.thickness_px < old_t + 1e-9
+            assert item.length_px <= old_l + 1e-9
+            break
+
+
+class TestRegistryOwnership:
+    """A-009：注册表状态归宿主所有，不形成全局强引用链。"""
+
+    def test_state_lives_on_host_axes(self, inverted_fig_ax):
+        _fig, ax = inverted_fig_ax
+        result = add_geo_axis(ax, spec=make_spec(), key="k")
+        assert ax.__dict__["_geophylo_registry"]["k"] is result
+        assert lookup_track(ax, "k") is result
+
+    def test_axes_and_track_are_collectable(self):
+        import gc
+        import weakref
+
+        fig, ax = plt.subplots(figsize=(6, 4))
+        add_geo_axis(ax, spec=make_spec(), key="k")
+        ref = weakref.ref(ax)
+        plt.close(fig)
+        del ax, fig
+        gc.collect()
+        assert ref() is None, "关闭图窗并丢弃引用后，宿主 Axes 与轨道状态应可回收"

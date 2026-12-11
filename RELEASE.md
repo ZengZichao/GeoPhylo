@@ -10,7 +10,7 @@ already prepared; the only value left to fill in is the `CITATION.cff`
 placeholder once Zenodo has minted the concept DOI (see "Paste-in locations"
 below).
 
-The version is currently `0.2.1` and must agree in the following five places
+The version is currently `0.2.2` and must agree in the following five places
 (re-check before releasing): `geophylo/_version.py`, `pyproject.toml`,
 `CITATION.cff`, `.zenodo.json`, and the version heading of `CHANGELOG.md`
 (`test_version_agrees_across_release_files` in `tests/test_packaging.py` pins
@@ -20,6 +20,15 @@ exactly these five).
 
 ## Step 1 — Publish the repository and create the release
 
+0. **Freeze record.** Before tagging, run the blocking gate on the commit to be
+   tagged (`pytest -m "not performance" -v --mpl --mpl-baseline-path=tests/baseline_images`)
+   and record in the release notes: the commit SHA, the SHA-256 of the built
+   wheel and sdist, the Python/Matplotlib/NumPy versions of the gate run, and
+   the hashes of the delivered figure files. The `verify` job in
+   `.github/workflows/release.yml` re-runs the same gate on the tag and checks
+   that the tag equals the package version before anything is built or
+   published. A change to `tests/baseline_images/` must be justified by the
+   rendering change in the same commit, with the image diff reviewed.
 1. GitHub → target repository → **Settings → General → Danger Zone → Change
    repository visibility → Make public**. Before making it public, confirm the
    working tree is clean, i.e. `git status --short` prints nothing.
@@ -27,7 +36,7 @@ exactly these five).
    the version string prefixed with `v`):
 
    ```bash
-   VERSION=0.2.1   # the version being released
+   VERSION=0.2.2   # the version being released
    git tag -a "v${VERSION}" -m "GeoPhylo ${VERSION}"
    git push origin main "v${VERSION}"
    gh release create "v${VERSION}" --latest --title "GeoPhylo ${VERSION}" --generate-notes
@@ -40,11 +49,14 @@ exactly these five).
    reads the release snapshot, not the branch HEAD). Committing first and then
    tagging, as above, satisfies this.
 4. **Attaching the build artifacts is automated**: pushing the tag triggers
-   `.github/workflows/release.yml`, which builds the sdist + wheel, runs the
-   same clean-room check as the ci.yml packaging job, and attaches both files
-   to the GitHub Release for that tag (appending if the release already
-   exists, otherwise creating it with `--generate-notes`). It is therefore
-   fine to run `gh release create` without artifacts, as in the command above.
+   `.github/workflows/release.yml`. Its `verify` job re-runs the blocking test
+   gate and checks the tag against the package version; only then does
+   `build-and-attach` build the sdist + wheel, run the same clean-room check as
+   the ci.yml packaging job, and attach both files to the GitHub Release for
+   that tag (appending if the release already exists, otherwise creating it
+   with `--generate-notes`). It is therefore fine to run `gh release create`
+   without artifacts, as in the command above; publishing to PyPI waits for
+   the same job.
 
 ## Step 2 — Mint the Zenodo DOI
 

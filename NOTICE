@@ -35,3 +35,29 @@ documented derivation of the 2024/12 snapshot via upstream changeNotes, and
 deterministic reconciliation of upstream inconsistencies) are recorded in
 docs/data-policy.md, GeoPhylo/data/snapshots/PROVENANCE.md and the per-snapshot
 generation logs under tools/build-logs/.
+
+Manuscript figure datasets
+--------------------------
+(Archived with the submission as supporting files; not part of the Python
+package.) The three third-party datasets used by Fig. 6 are redistributed
+under CC BY 4.0:
+
+  Paullinieae chronogram — Cunha-Neto, I. L., Kozma, Z., Lichter-Marck, I.,
+  Acevedo-Rodriguez, P. & Onyenedum, J. (2026). Data for: Rampant convergent
+  evolution of vascular novelties characterizes the diversification of
+  Paullinieae (Sapindaceae) lianas [Data set]. Zenodo.
+  https://doi.org/10.5281/zenodo.21172060
+
+  CENOGRID S34 — Westerhold, T., Marwan, N., Drury, A. J., Liebrand, D.,
+  Agnini, C., Anagnostou, E., ... Zachos, J. C. (2020). An astronomically
+  dated record of Earth's climate and its predictability over the last 66
+  million years. Science 369, 1383–1387. Data: PANGAEA.
+  https://doi.org/10.1594/PANGAEA.917717
+
+  PBDB occurrence data — The Paleobiology Database (2026). Angiospermae
+  occurrences, 0–70 Ma [Data set]. https://paleobiodb.org (CC BY 4.0).
+  The records were filtered to accepted_rank = genus and re-binned into 5-Myr
+  bins ("modified"); the derivation is documented in
+  GeoPhylo-文献数据/diversity/derive_pbdb_diversity.py and that folder's
+  README. A PBDB publication number must be obtained and cited in the
+  acknowledgements before submission; it is not yet in hand.
