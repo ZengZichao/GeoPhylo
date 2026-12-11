@@ -8,7 +8,8 @@ least a minor release; transcription fixes are listed even when patch-level).
 
 ## [0.2.2] - 2026-12-11
 
-Contract, lifecycle and evidence-chain correctness release. The public API is
+Contract, lifecycle and evidence-chain correctness release. Archived under version DOI
+`10.5281/zenodo.25095214`. The public API is
 unchanged and the bundled data files are unchanged.
 
 ### Fixed

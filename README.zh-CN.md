@@ -189,8 +189,7 @@ mypy
 自 v0.1.1 起的 release 由 Zenodo GitHub 集成归档在 Concept DOI
 `10.5281/zenodo.23093968` 下，v0.1.1 的 Version DOI 为
 `10.5281/zenodo.23093969`，v0.2.1 的 Version DOI 为
-`10.5281/zenodo.23689216`；v0.2.2 经同一集成归档，DOI 记录在该 tag 的
-release notes 中）；并按 CC BY 4.0 许可的要求，另行引用
+`10.5281/zenodo.23689216`，v0.2.2 的 Version DOI 为 `10.5281/zenodo.25095214`）；并按 CC BY 4.0 许可的要求，另行引用
 《国际年代地层表》（署名要求详见 [NOTICE](NOTICE)）。
 
 ## 许可

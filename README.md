@@ -209,9 +209,8 @@ concept DOI `10.5281/zenodo.23060662`, version DOI
 `10.5281/zenodo.23060663` for v0.1.0; releases from v0.1.1 onward are
 archived by the Zenodo GitHub integration under concept DOI
 `10.5281/zenodo.23093968`, version DOI `10.5281/zenodo.23093969` for
-v0.1.1 and `10.5281/zenodo.23689216` for v0.2.1; v0.2.2 is tagged and
-deposited through the same integration, with the DOI recorded in the release
-notes for that tag) and, as required by the CC BY 4.0 license, cite the
+v0.1.1, `10.5281/zenodo.23689216` for v0.2.1 and `10.5281/zenodo.25095214`
+for v0.2.2) and, as required by the CC BY 4.0 license, cite the
 International Chronostratigraphic Chart separately (see [NOTICE](NOTICE) for
 the required attribution).
 
